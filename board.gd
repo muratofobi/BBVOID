@@ -8,7 +8,12 @@ const STAGES = [
 	[[0,1,0,2,0,1,0],[0,0,1,0,1,0,0],[0,P,0,1,0,P,0]],
 	[[0,1,1,0,1,1,0],[1,0,0,-1,0,0,1],[0,-1,0,P,0,-1,0],[0,0,P,0,P,0,0]],
 	[[1,0,2,0,2,0,1],[0,-1,0,1,0,-1,0],[1,P,0,-2,0,P,1],[0,0,1,P,1,0,0]],
-	[[1,1,0,2,0,1,1],[0,-2,0,1,0,-2,0],[1,P,-1,0,-1,P,1],[0,1,0,2,0,1,0],[0,0,-1,P,-1,0,0]]
+	[[1,1,0,2,0,1,1],[0,-2,0,1,0,-2,0],[1,P,-1,0,-1,P,1],[0,1,0,2,0,1,0],[0,0,-1,P,-1,0,0]],
+	[[1,2,0,2,0,2,1],[0,-1,1,0,1,-1,0],[2,P,0,-2,0,P,2],[0,1,-1,0,-1,1,0],[1,0,0,P,0,0,1]],
+	[[2,0,2,1,2,0,2],[1,-1,0,0,0,-1,1],[0,P,2,-2,2,P,0],[-1,1,0,1,0,1,-1],[0,0,-1,P,-1,0,0]],
+	[[1,2,0,3,0,2,1],[0,-2,1,0,1,-2,0],[2,P,0,2,0,P,2],[1,0,-1,0,-1,0,1],[0,1,1,P,1,1,0],[0,P,0,-1,0,P,0]],
+	[[2,1,0,3,0,1,2],[1,-2,1,0,1,-2,1],[0,P,0,-2,0,P,0],[2,0,1,1,1,0,2],[-1,1,0,P,0,1,-1],[0,P,1,0,1,P,0]],
+	[[2,1,2,0,2,1,2],[0,-2,1,3,1,-2,0],[2,P,0,-2,0,P,2],[1,0,2,0,2,0,1],[0,-1,1,P,1,-1,0],[1,P,0,-1,0,P,1]]
 ]
 const R = 7.0
 const HALF = 26.5
@@ -20,8 +25,10 @@ var pitch = PITCH
 const SPEED = 585.0
 const DELAY = 0.115
 const FLASH = 0.075
-const BREAK_POINTS = 100
-const COMBO = 25
+const STALL_TIME = 3.0
+const STALL_DY = 1.5
+const STALL_SLOPE = 0.001
+const RECALL_TIME = 0.4
 const CIRCLE_FROM = 12
 const CIRCLE_CHANCE = 0.024
 const INF_DIST = 1e8
@@ -35,6 +42,7 @@ var score = 0
 var count = 1
 var bonus = 0
 var broken = 0
+var hundredths = 0
 var pending = 0
 var delay = 0.0
 var baseline = 840.0
@@ -48,6 +56,7 @@ signal sound(kind)
 
 func start(level, bottom):
 	broken = 0
+	hundredths = 0
 	bonus = 0
 	delay = 0.0
 	stage = level
@@ -90,7 +99,7 @@ func add_cell(x, row, value, orb=false):
 	for i in points.size():
 		var e = points[(i+1)%points.size()] - points[i]
 		edges.append([points[i],e.normalized(),e.length(),e.normalized().orthogonal()])
-	blocks.append({pos=c,hp=abs(value),kind=shape,corner=corner,edges=edges,flash=0.0})
+	blocks.append({pos=c,hp=abs(value),initial_hp=abs(value),kind=shape,corner=corner,edges=edges,flash=0.0})
 
 func endless_row(row):
 	var slots = [0,1,2,3,4,5,6]
@@ -124,6 +133,7 @@ func fire(d):
 	firing = true
 	returned = -1.0
 	broken = 0
+	hundredths = 0
 	bonus = 0
 	pending = count
 	delay = 0.0
@@ -185,8 +195,8 @@ func trace(p:Vector2,d:Vector2,limit:float):
 
 func reflect(d,n):
 	var v = d.bounce(n).normalized()
-	# Avoid an endless horizontal path between parallel walls.
-	if abs(v.y)<0.025 and abs(n.x)>0.999:
+	# Preserve the original glancing bounce outside the horizontal stall band.
+	if abs(v.y)>STALL_SLOPE and abs(v.y)<0.025 and abs(n.x)>0.999:
 		v = Vector2(v.x,0.08).normalized()
 	return v
 
@@ -209,24 +219,40 @@ func guide(d):
 	return dots
 
 func strike(b, contact):
+	if b.hp<=0 or b.kind=="plus_one": return
 	b.hp -= 1
 	b.flash = FLASH
 	sparks.append({pos=contact,time=FLASH})
-	if b.hp<=0:
-		score += BREAK_POINTS+COMBO*broken
+	if stage==0 and b.hp==0:
 		broken += 1
+		hundredths += b.initial_hp*(100+min(25,(broken-1)*5))
+		@warning_ignore("integer_division")
+		score += hundredths/100
+		hundredths %= 100
 	sound.emit("break" if b.hp<=0 else "hit")
 
+func reset_watch(ball):
+	ball.still = 0.0
+	ball.start_y = ball.pos.y
+	ball.last_wall = 0
+	ball.walls = 0
+
 func move_ball(ball, distance):
+	if not ball.has("still"): reset_watch(ball)
 	for pass_index in 24:
 		if distance<=0.00001: break
 		var h = trace(ball.pos,ball.dir,distance)
 		for b in blocks:
 			if b.kind=="plus_one" and b.hp>0 and disk(ball.pos-b.pos,ball.dir,R+12)<=h[0]:
 				b.hp = 0
+				reset_watch(ball)
 				bonus += 1
 				sound.emit("bonus")
 		ball.pos += ball.dir*h[0]
+		if abs(ball.dir.y)>STALL_SLOPE or abs(ball.pos.y-ball.start_y)>STALL_DY:
+			reset_watch(ball)
+		else:
+			ball.still += h[0]/SPEED
 		distance -= h[0]
 		if h[1]==Vector2.ZERO: break
 		if h[2] is String:
@@ -234,12 +260,20 @@ func move_ball(ball, distance):
 			return true
 		if h[2]!=null:
 			strike(h[2],ball.pos-R*h[1])
+			reset_watch(ball)
+		elif h[1].x!=0:
+			var wall = int(h[1].x)
+			if wall==ball.last_wall: reset_watch(ball)
+			ball.last_wall = wall
+			ball.walls += 1
+		else:
+			reset_watch(ball)
 		ball.dir = reflect(ball.dir,h[1])
 		ball.pos += h[1]*0.002
 		distance -= 0.002
 	return false
 
-func step(dt):
+func step(dt, speed_scale=1.0):
 	if not firing: return
 	delay -= dt
 	if pending and delay<=0:
@@ -250,20 +284,34 @@ func step(dt):
 	var first = -1.0
 	var landing = returned
 	for ball in balls:
-		if move_ball(ball,dt*SPEED):
+		if ball.has("recall"):
+			# Interpolate the remaining distance so a late natural landing can retarget smoothly.
+			var elapsed = ball.recall
+			ball.recall = minf(1.0,elapsed+dt/(RECALL_TIME*speed_scale))
+			var target = Vector2(returned if returned>=0 else origin,baseline-R)
+			var a = smoothstep(0.0,1.0,elapsed)
+			var b = smoothstep(0.0,1.0,ball.recall)
+			ball.pos = ball.pos.lerp(target,(b-a)/maxf(0.000001,1.0-a))
+			if ball.recall<1.0: active.append(ball)
+		elif move_ball(ball,dt*SPEED):
 			if returned<0 and ball.remaining>first:
 				first=ball.remaining
 				landing=ball.pos.x
-		else: active.append(ball)
+		else:
+			if ball.still>=STALL_TIME and ball.walls>=2 and abs(ball.dir.y)<=STALL_SLOPE:
+				ball.recall = 0.0
+			active.append(ball)
 	returned=landing
 	balls = active
 	if balls.is_empty() and pending==0:
 		firing = false
-		origin = returned
+		if returned>=0: origin = returned
 		count += bonus
 		end_turn()
 
 func end_turn():
+	broken = 0
+	hundredths = 0
 	blocks = blocks.filter(func(b):return b.hp>0)
 	if stage and not blocks.any(func(b):return b.kind!="plus_one"):
 		result = "win"

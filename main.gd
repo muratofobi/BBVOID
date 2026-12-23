@@ -1,21 +1,27 @@
 extends Node2D
 
 const Board = preload("res://board.gd")
-const FONT = "ABCDEFGHIJKLMNOPQRSTUVWXYZÇĞİÖŞÜ0123456789-+:%"
+const FONT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!0123456789-+:%"
 const NEON = Color("00f6fa")
 const PINK = Color("ff25d6")
 const WHITE = Color.WHITE
 const STEP = 1.0/120.0
+const Map = preload("res://void_map.gd")
+const HEROES = ["robot","moth","courier"]
+const REWARDS = {5:1,10:2}
+const PART_SIZE = 5
 const TEXT = {
-	"play":["PLAY","OYNA"],"skin":["SKIN","SKİN"],"endless":["ENDLESS MODE","SONSUZ MOD"],
-	"levels":["LEVEL MODE","LEVEL MODU"],"character":["CHARACTER","KARAKTER"],
-	"ball":["BALL","TOP"],"resume":["RESUME","DEVAM"],"retry":["PLAY AGAIN","TEKRAR OYNA"],
-	"home":["MAIN MENU","ANA MENÜ"],"next":["NEXT LEVEL","SONRAKİ BÖLÜM"],
-	"win":["CLEARED","BAŞARILI"],"loss":["GAME OVER","OYUN BİTTİ"],"best":["BEST","REKOR"],
-	"sfx":["SOUND","SES"],"music":["MUSIC","MÜZİK"],"buzz":["VIBRATION","TİTREŞİM"],
-	"lang":["ENGLISH","TÜRKÇE"],"on":["ON","AÇIK"],"off":["OFF","KAPALI"]
+	"endless":"ENDLESS MODE","levels":"LEVEL MODE","retry":"PLAY AGAIN",
+	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"LEVELS",
+	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {lang=0,unlocked=1,hero=0,best=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
+var cfg = {version=2,unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
+	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
+var save_data = ConfigFile.new()
+var world = Map.new()
+var settings_from = "home"
+var hint = ""
+var hint_time = 0.0
 var save_path = "user://progress.cfg"
 var board = Board.new()
 var images = {}
@@ -40,7 +46,8 @@ func _ready():
 	read_save()
 	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","lock"]:
 		images[key]=load("res://art/"+key+".png")
-	for key in ["music","fire","hit","tap","bonus","break","win","loss"]:
+	world.load_art(self)
+	for key in ["unlock","walk","chest","reward","resolve","music","fire","hit","tap","bonus","break","win","loss"]:
 		var player = music if key=="music" else AudioStreamPlayer.new()
 		add_child(player)
 		player.stream = load("res://sound/"+key+".wav")
@@ -55,15 +62,38 @@ func _ready():
 
 func read_save():
 	var file = ConfigFile.new()
-	if file.load(save_path)==OK:
-		for k in cfg:
-			cfg[k]=file.get_value("local",k,cfg[k])
+	if file.load(save_path)!=OK:
+		if save_path!="user://progress.cfg": return
+		# The desktop data directory used the old project name.
+		var old = OS.get_user_data_dir().get_base_dir().path_join("Brick Breaker/progress.cfg")
+		if file.load(old)!=OK: return
+	save_data = file
+	for k in cfg:
+		cfg[k]=file.get_value("local",k,cfg[k])
+	if file.get_value("local","version",1)<2:
+		# v0.1 capped 'unlocked' at 5 even on victory.
+		if cfg.hero not in cfg.heroes: cfg.heroes.append(cfg.hero)
+		var cleared=5 if cfg.unlocked>=5 else cfg.unlocked-1
+		for level in range(1,cleared+1): complete(level)
+		cfg.version=2
+		if file.has_section_key("local","lang"): file.erase_section_key("local","lang")
+		save()
 
 func save():
-	var file = ConfigFile.new()
 	for k in cfg:
-		file.set_value("local",k,cfg[k])
-	file.save(save_path)
+		save_data.set_value("local",k,cfg[k])
+	if save_data.save(save_path)!=OK: push_error("Unable to save progress")
+
+func complete(level):
+	if level in cfg.completed: return
+	cfg.completed.append(level)
+	cfg.unlocked=max(cfg.unlocked,min(level+1,Board.STAGES.size()))
+	var part=ceili(cfg.unlocked/float(PART_SIZE))
+	if part not in cfg.parts: cfg.parts.append(part)
+	if REWARDS.has(level) and level not in cfg.claimed:
+		cfg.claimed.append(level)
+		var hero=REWARDS[level]
+		if hero not in cfg.heroes: cfg.heroes.append(hero)
 
 func volume():
 	for k in sounds:
@@ -88,18 +118,19 @@ func resize():
 	height = round(area.size.y/factor)
 	var target = height-45
 	# Keep an active board fixed across orientation and browser toolbar changes.
-	if screen in ["game","pause"]:
+	if screen in ["game","pause"] or (screen=="settings" and settings_from=="pause"):
 		target=bottom
 		height=bottom+45
 		factor = min(area.size.x/444.0,area.size.y/height)
 		scale = Vector2.ONE*factor
 		position=area.get_center()-Vector2(222,height*0.5)*factor
 	bottom=target
+	if screen=="levels": world.resize(self)
 	layout()
 	queue_redraw()
 
 func label(k):
-	return TEXT[k][cfg.lang] if TEXT.has(k) else k
+	return TEXT.get(k,k.to_upper())
 
 func add(key,x,y,w,h,caption="",size=36,enabled=true):
 	var box = Rect2(round(x),round(y),w,h)
@@ -112,11 +143,11 @@ func row(key,y,caption="",size=36):
 func layout():
 	controls.clear()
 	var mid = round(height*0.5)
-	if screen in ["modes","skin","settings","character","ball","levels"]:
+	if screen in ["modes","skin","settings","character","ball"]:
 		add("back",37,36,68,54)
 	match screen:
 		"home":
-			add("settings",344,33,66,65)
+			add("gear",344,33,66,65)
 			add("play",31,mid-96,381,140,"",80)
 			add("skin",107,mid+96,232,71,"",37)
 		"modes":
@@ -126,9 +157,11 @@ func layout():
 			row("character",mid-71,"",44)
 			row("ball",mid+69,"",44)
 		"levels":
-			for i in 5:
-				var x = 54+(i%3)*119 if i<3 else 113+(i-3)*119
-				add("level"+str(i+1),x,mid-112+(0 if i<3 else 120),98,98,str(i+1),36,i<cfg.unlocked)
+			if world.phase=="choice":
+				add("equip",60,mid+98,324,66,"",26)
+				add("continue",60,mid+180,324,66,"",26)
+			elif world.phase=="":
+				add("back",24,28,52,42)
 		"character":
 			for i in 3:
 				add("hero"+str(i),10+143*i,mid-115,137,230)
@@ -137,21 +170,20 @@ func layout():
 		"settings":
 			for i in 2:
 				var key = ["sfx","music"][i]
-				var y = mid-202+104*i
+				var y = mid-140+104*i
 				add(key+"-",31,y,64,72,"-",28)
 				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] else str(cfg[key]*10)+"%"),23)
 				add(key+"+",349,y,64,72,"+",28)
-			add("buzz",31,mid+6,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
-			add("lang",31,mid+110,382,72,"",30)
+			add("buzz",31,mid+68,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
 		"game":add("pause",396,14,27,27)
 		"pause":
-			row("resume",mid-70)
-			row("home",mid+70)
+			row("resume",mid-135)
+			row("settings",mid)
+			row("home",mid+135)
 		"result":
-			if board.result=="win" and board.stage<5:
-				row("next",mid-30)
-			row("retry",mid+105)
-			row("home",mid+240)
+			if board.stage: row("map",mid-45)
+			row("retry",mid+90)
+			row("home",mid+225)
 
 func reset_input():
 	aiming=false
@@ -165,11 +197,17 @@ func reset_input():
 func show_screen(page):
 	reset_input()
 	screen=page
+	hint_time=0
 	if page=="home" or page=="game": resize()
 	else: layout()
 	queue_redraw()
 
+func open_map(cleared=0):
+	world.enter(self,cleared)
+	show_screen("levels")
+
 func begin(level):
+	if level<0 or level>cfg.unlocked or level>Board.STAGES.size(): return
 	board.start(level,bottom)
 	accumulator=0.0
 	show_screen("game")
@@ -177,20 +215,31 @@ func begin(level):
 func activate(k):
 	match k:
 		"play": show_screen("modes")
-		"back": show_screen({"levels":"modes","ball":"skin","character":"skin"}.get(screen,"home"))
+		"back": show_screen({"levels":"modes","ball":"skin","character":"skin","settings":settings_from}.get(screen,"home"))
+		"gear","settings":
+			settings_from=screen
+			show_screen("settings")
+		"levels","map": open_map()
+		"equip","continue":
+			if world.phase!="choice": return
+			if k=="equip": cfg.hero=REWARDS[world.cleared]
+			world.advance(self)
 		"endless": begin(0)
 		"pause": show_screen("pause")
 		"resume": show_screen("game")
-		"next": begin(board.stage+1)
 		"retry": begin(board.stage)
 		"white": pass
-		"lang": cfg.lang=1-cfg.lang
 		"buzz": cfg.buzz=not cfg.buzz
 		"sfx","music": cfg[k+"_off"]=not cfg[k+"_off"]
 		_:
-			if k.begins_with("level") and k!="levels":
-				begin(k.right(1).to_int())
-			elif k.begins_with("hero"): cfg.hero=k.right(1).to_int()
+			if k.begins_with("hero"):
+				var hero=k.right(1).to_int()
+				if hero in cfg.heroes:
+					cfg.hero=hero
+					hint_time=0
+				else:
+					hint="UNLOCK AT LEVEL "+str(REWARDS.find_key(hero))
+					hint_time=1.8
 			elif k.ends_with("+") or k.ends_with("-"):
 				var key=k.left(-1)
 				var amount = cfg[key]+(1 if k.ends_with("+") else -1)
@@ -203,18 +252,20 @@ func activate(k):
 	queue_redraw()
 
 func finish():
-	if board.result=="win":
-		cfg.unlocked=max(cfg.unlocked,min(board.stage+1,5))
-	if not board.stage: cfg.best=max(cfg.best,board.score)
-	sound(board.result)
+	var first_clear=board.result=="win" and board.stage not in cfg.completed
+	if first_clear: complete(board.stage)
+	if not board.stage: cfg.best_v2=max(cfg.best_v2,board.score)
 	save()
-	show_screen("result")
+	sound(board.result)
+	if first_clear: open_map(board.stage)
+	else: show_screen("result")
 
 func _notification(what):
 	if not is_node_ready(): return
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
 		if screen=="game": show_screen("pause")
 		else: reset_input()
+		world.drag_id=-1
 		music.stream_paused=true
 		save()
 		queue_redraw()
@@ -223,15 +274,22 @@ func _notification(what):
 
 func _input(e):
 	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
+		if screen=="levels" and world.phase!="":
+			world.skip(self)
+			return
 		if screen=="game": show_screen("pause")
 		elif screen=="pause": show_screen("game")
 		elif screen not in ["home","result"]: activate("back")
 		return
-	if e is InputEventMouseButton and e.button_index!=MOUSE_BUTTON_LEFT: return
+	if e is InputEventMouseButton and e.button_index!=MOUSE_BUTTON_LEFT:
+		if screen=="levels" and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			world.scroll(85 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -85)
+		return
 	if not (e is InputEventMouseButton or e is InputEventMouseMotion or e is InputEventScreenTouch or e is InputEventScreenDrag): return
 	if e.device==InputEvent.DEVICE_ID_EMULATION: return
 	var id = e.index if (e is InputEventScreenTouch or e is InputEventScreenDrag) else 1000
 	var p = to_local(e.position)
+	if screen=="levels" and pointer==-1 and action=="" and world.input(self,e,id,p): return
 	if e is InputEventMouseMotion or e is InputEventScreenDrag:
 		if id==pointer and aiming:
 			aim_dir=board.aim(p-start_at)
@@ -276,19 +334,27 @@ func _process(dt):
 			var key=action
 			action=""
 			activate(key)
+	if screen=="levels":
+		world.tick(self,dt)
+		queue_redraw()
+		return
+	if hint_time>0:
+		hint_time-=dt
+		queue_redraw()
 	if screen!="game": return
 	board.visuals(dt)
 	if hold>=0: hold+=dt
-	accumulator+=min(dt,0.1)*(2 if hold>1.0 else 1)
+	var speed=2.0 if hold>1.0 else 1.0
+	accumulator+=min(dt,0.1)*speed
 	while accumulator>=STEP:
 		accumulator-=STEP
 		if not board.firing: break
-		board.step(STEP)
+		board.step(STEP,speed)
 		if not board.firing:
 			hold=-1
 			accumulator=0
-			if not board.stage and board.score>cfg.best:
-				cfg.best=board.score
+			if not board.stage and board.score>cfg.best_v2:
+				cfg.best_v2=board.score
 				save()
 			if board.result!="": finish()
 			break
@@ -327,27 +393,26 @@ func button_art(item,offset,col):
 	var r = Rect2(item.rect.position+offset,item.rect.size)
 	var c = r.get_center()
 	match item.key:
-		"settings":sprite("gear",r,col)
+		"gear":sprite("gear",r,col)
 		"back","pause":sprite(item.key,r,col)
 		"play":
 			border(r,8,col)
-			if cfg.lang==0: sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)
-			else: letters(item.text,c,80,298,col)
+			sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)
 		"white":
 			border(r,5,col)
 			sprite("ball",Rect2(c-Vector2(7,7),Vector2(14,14)),col)
 		_:
 			if item.key.begins_with("hero"):
 				var i = int(item.key.right(1))
-				if i==cfg.hero: border(r,4,col)
-				var icon = ["robot","moth","courier"][i]
+				var icon=HEROES[i]
 				var size=images[icon].get_size()
-				sprite(icon,Rect2((c-size*0.5).round(),size),col)
-			elif item.key.begins_with("level") and item.key!="levels":
-				border(r,5,col)
-				if item.enabled: digits(item.text,c,36,24,1,col)
+				var dest=Rect2((c-size*0.5).round(),size)
+				if i in cfg.heroes:
+					if i==cfg.hero: border(r,4,NEON if col.a==1 else col)
+					sprite(icon,dest,col)
 				else:
-					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),col)
+					sprite(icon+"_shadow",dest,Color("363636"))
+					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
 			else:
 				border(r,7 if r.size.x>300 or item.key=="skin" else 5,col)
 				letters(item.text,c,item.size,r.size.x-42,col)
@@ -376,10 +441,12 @@ func glow(item,col,button=false):
 			else: block_art(item,offset,light)
 
 func gameplay():
-	sprite("flag",Rect2(21,14,23,28))
-	digits(("%02d" % (board.stage if board.stage else board.turn)),Vector2(78,27),27,18,6)
-	var score = "%06d" % board.score
-	digits(score,Vector2(222,27),27,min(18,floor(132.0/score.length())-4),6)
+	if board.stage:
+		sprite("flag",Rect2(21,14,23,28))
+		digits("%02d"%board.stage,Vector2(78,27),27,18,6)
+	else:
+		var score = "%06d" % board.score
+		digits(score,Vector2(222,27),27,min(18,floor(132.0/score.length())-4),6)
 	draw_rect(Rect2(9,59,426,5),WHITE)
 	draw_rect(Rect2(13,bottom,418,5),WHITE)
 	var neon = PINK if ((not board.stage and board.turn>=12) or board.stage>=4) else NEON
@@ -405,11 +472,14 @@ func gameplay():
 
 func _draw():
 	if screen=="game": gameplay()
+	elif screen=="levels": world.paint(self)
+	elif screen=="character" and hint_time>0: letters(hint,Vector2(222,height*0.5+177),21,395)
 	elif screen=="result":
 		var mid=round(height*0.5)
 		letters(label(board.result),Vector2(222,mid-258),40,400)
-		digits("%06d"%board.score,Vector2(222,mid-179),34,24,6)
-		if not board.stage: letters(label("best")+" "+str(cfg.best),Vector2(222,mid-112),23,385)
+		if not board.stage:
+			digits("%06d"%board.score,Vector2(222,mid-179),34,24,6)
+			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-112),23,385)
 	for item in controls:
 		var active=item.key==pressed or item.key==action
 		if active: glow(item,NEON,true)
