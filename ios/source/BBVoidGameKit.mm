@@ -1,0 +1,110 @@
+#import <UIKit/UIKit.h>
+#import <GameKit/GameKit.h>
+#include "core/config/engine.h"
+#include "core/object/class_db.h"
+
+// GameKit completions may arrive off the game thread. Only transfer JSON on poll.
+static NSMutableArray<NSString *> *events;
+static NSString *current_player() {
+    GKLocalPlayer *p = GKLocalPlayer.localPlayer;
+    return p.isAuthenticated ? (p.gamePlayerID ?: @"") : @"";
+}
+static NSString *native_text(const String &s) {
+    return [NSString stringWithUTF8String:s.utf8().get_data()];
+}
+static void enqueue(NSDictionary *payload) {
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (!bytes) return;
+    NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+    @synchronized (events) { [events addObject:json]; }
+}
+static NSDictionary *entry_data(GKLeaderboardEntry *entry) API_AVAILABLE(ios(14.0)) {
+    if (!entry) return @{};
+    return @{@"rank":@(entry.rank), @"score":@(entry.score), @"alias":entry.player.alias ?: @""};
+}
+
+class BBVoidGameKit : public Object {
+    GDCLASS(BBVoidGameKit, Object);
+protected:
+    static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("authenticate"), &BBVoidGameKit::authenticate);
+        ClassDB::bind_method(D_METHOD("player_id"), &BBVoidGameKit::player_id);
+        ClassDB::bind_method(D_METHOD("poll"), &BBVoidGameKit::poll);
+        ClassDB::bind_method(D_METHOD("submit","board","owner","score"), &BBVoidGameKit::submit);
+        ClassDB::bind_method(D_METHOD("fetch","board","owner","friends","request"), &BBVoidGameKit::fetch);
+    }
+public:
+    String player_id() const { return String::utf8(current_player().UTF8String); }
+    String poll() {
+        @synchronized (events) {
+            if (!events.count) return String();
+            NSString *item = events.firstObject;
+            [events removeObjectAtIndex:0];
+            return String::utf8(item.UTF8String);
+        }
+    }
+    void authenticate() {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            GKLocalPlayer.localPlayer.authenticateHandler = ^(UIViewController *vc, NSError *error) {
+                if (!vc) return;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                        if (![scene isKindOfClass:UIWindowScene.class] ||
+                            scene.activationState != UISceneActivationStateForegroundActive) continue;
+                        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                            if (!window.isKeyWindow) continue;
+                            UIViewController *root = window.rootViewController;
+                            while (root.presentedViewController) root = root.presentedViewController;
+                            [root presentViewController:vc animated:YES completion:nil];
+                            return;
+                        }
+                    }
+                });
+            };
+        });
+    }
+    void submit(String board, String owner, int64_t score) {
+        NSString *key=native_text(board), *uid=native_text(owner);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            GKLocalPlayer *player=GKLocalPlayer.localPlayer;
+            if (!uid.length || !player.isAuthenticated || ![player.gamePlayerID isEqualToString:uid]) return;
+            [GKLeaderboard submitScore:(NSInteger)score context:0 player:player leaderboardIDs:@[key]
+                completionHandler:^(NSError *err) {
+                    enqueue(@{@"owner":uid, @"score":@(score), @"ok":@(err==nil)});
+                }];
+        });
+    }
+    void fetch(String board, String owner, bool friends, int64_t request) {
+        NSString *uid=native_text(owner), *key=native_text(board);
+        if (!uid.length || ![uid isEqualToString:current_player()]) return;
+        NSDictionary *failure=@{@"owner":uid, @"request":@(request), @"ok":@NO};
+        [GKLeaderboard loadLeaderboardsWithIDs:@[key] completionHandler:^(NSArray<GKLeaderboard *> *boards,NSError *err) {
+            if (err || !boards.count || ![uid isEqualToString:current_player()]) {
+                enqueue(failure);
+                return;
+            }
+            GKLeaderboardPlayerScope scope = friends ? GKLeaderboardPlayerScopeFriendsOnly : GKLeaderboardPlayerScopeGlobal;
+            [boards.firstObject loadEntriesForPlayerScope:scope timeScope:GKLeaderboardTimeScopeAllTime
+                range:NSMakeRange(1,7) completionHandler:^(GKLeaderboardEntry *mine,NSArray<GKLeaderboardEntry *> *entries,NSInteger total,NSError *error) {
+                    if (error || ![uid isEqualToString:current_player()]) { enqueue(failure); return; }
+                    NSMutableArray *rows = [NSMutableArray array];
+                    for (GKLeaderboardEntry *entry in entries) [rows addObject:entry_data(entry)];
+                    enqueue(@{@"owner":uid, @"request":@(request), @"ok":@YES, @"rows":rows, @"mine":entry_data(mine)});
+                }];
+        }];
+    }
+};
+
+static BBVoidGameKit *bridge=nullptr;
+void bbvoid_gamekit_init() {
+    events = [NSMutableArray array];
+    bridge = memnew(BBVoidGameKit);
+    Engine::get_singleton()->add_singleton(Engine::Singleton("BBVoidGameKit",bridge));
+}
+void bbvoid_gamekit_deinit() {
+    GKLocalPlayer.localPlayer.authenticateHandler=nil;
+    Engine::get_singleton()->remove_singleton("BBVoidGameKit");
+    memdelete(bridge);
+    bridge=nullptr;
+    events=nil;
+}

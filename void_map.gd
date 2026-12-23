@@ -51,7 +51,7 @@ func enter(g,level):
 	resize(g)
 	if level:
 		camera=focus(level)
-		phase="chest" if g.REWARDS.has(level) else "path"
+		phase="chest" if (g.REWARDS.has(level) or g.BALL_REWARDS.has(level)) else "path"
 
 func advance(g):
 	timer=0.0
@@ -154,7 +154,7 @@ func route(n,t):
 	var side=sign(b.x-a.x)
 	var from=a+Vector2(47*side,-8)
 	var to=b+Vector2(-49*side,86)
-	if n%5==0: from+=Vector2(42*side,-5)
+	if n%5 in [0,3]: from+=Vector2((42 if n%5==0 else 32)*side,-5)
 	return from.bezier_interpolate(from+Vector2(29*side,0),to+Vector2(-12*side,22),to,t)
 
 func path(g,n,alpha):
@@ -175,21 +175,31 @@ func path(g,n,alpha):
 	g.draw_set_transform(Vector2.ZERO)
 
 func chest(g,n,c):
-	var loc=c+Vector2(65 if c.x<222 else -65,13)
+	var small=g.BALL_REWARDS.has(n)
+	var loc=c+Vector2(62 if c.x<222 else -62,20 if small else 13)
 	var opening=n==cleared and phase=="chest"
 	var claimed=n in g.cfg.claimed and not opening
 	var box=Rect2(loc-Vector2(21,20),Vector2(42,40))
+	if small:
+		box=Rect2(loc-Vector2(14,13),Vector2(28,26))
+		if opening and timer<0.24: box.position.x+=round(sin(timer*86)*2)
+		var frame=clampi(int((timer-0.24)/0.09),0,3) if opening else (3 if claimed else 0)
+		g.draw_texture_rect_region(g.images.ball_chest,box,Rect2(frame*17,0,17,16),DIM if n>active else Color.WHITE)
 	if opening:
-		if timer<0.24: box.position.x+=round(sin(timer*86)*3)
-		var frame=clampi(int((timer-0.24)/0.09),0,3)
-		g.draw_texture_rect_region(g.images.chest_opening,box,Rect2(frame*23,0,23,22))
+		if not small:
+			if timer<0.24: box.position.x+=round(sin(timer*86)*3)
+			var frame=clampi(int((timer-0.24)/0.09),0,3)
+			g.draw_texture_rect_region(g.images.chest_opening,box,Rect2(frame*23,0,23,22))
 		if timer>0.49:
 			var u=clampf((timer-0.49)/0.68,0,1)
 			for j in 12:
 				var v=Vector2.from_angle(-PI*(j+1)/13.0)
 				var p=loc+v*(15+u*(45+j%4*10))+Vector2(0,u*u*24)
 				g.draw_rect(Rect2(p.round(),Vector2(4,4)),Color(CYAN,1-u))
-			character(g,g.REWARDS[n],loc-Vector2(0,43*smoothstep(0,1,u)),round(64*smoothstep(0,0.55,u)))
+			var rise=loc-Vector2(0,43*smoothstep(0,1,u))
+			if small: g.sprite(g.BALL_REWARDS[n],Rect2(rise-Vector2(10,10),Vector2(20,20)))
+			else: character(g,g.REWARDS[n],rise,round(64*smoothstep(0,0.55,u)))
+	elif small: return
 	elif claimed:
 		g.sprite("chest_open",box)
 	else:
@@ -206,14 +216,28 @@ func island(g,n,fade):
 	var size=g.images[name].get_size()
 	var box=Rect2(c+Vector2(-size.x,27),size*2)
 	var tint=Color(1,1,1,fade)
-	var glitch=fade<1 and fmod(clock+n*0.73,2.35)<0.18
-	if glitch:
-		for j in 8:
-			var offset=round(sin(int(clock*24)+j*2)*9)
-			var pos=Vector2(0,size.y*j/8.0)
-			var strip=Vector2(size.x,size.y/8.0)
-			g.draw_texture_rect_region(g.images[name],Rect2(box.position+pos*2+Vector2(offset,0),strip*2),Rect2(pos,strip),tint)
-	else: g.sprite(name,box,tint)
+	if fade<1:
+		# Slice the rock and number box in the same local space. The lock stays intact.
+		for y in range(0,int(size.y),2):
+			var dx=shift(n,y+30,fade)
+			if dx==INF: continue
+			g.draw_texture_rect_region(g.images[name],Rect2(box.position+Vector2(dx,y*2),Vector2(size.x*2,4)),Rect2(0,y,size.x,2),tint)
+		for y in range(0,66,3):
+			var dx=shift(n,y,fade)
+			if dx==INF:continue
+			var start=c+Vector2(dx-33,y-33)
+			if y<4 or y>=62: g.draw_rect(Rect2(start,Vector2(66,3)),tint)
+			else:
+				for x in [0,62]: g.draw_rect(Rect2(start+Vector2(x,0),Vector2(4,3)),tint)
+			if y>=18 and y<46:
+				for i in 2:
+					var index=int(("%02d"%n)[i])
+					g.draw_texture_rect_region(g.images.digits,Rect2(start+Vector2(13+i*21,0),Vector2(19,3)),Rect2(index*10,(y-18)*13.0/28,9,1.4),tint)
+		g.draw_rect(Rect2(c+Vector2(14,-46),Vector2(29,31)),Color.BLACK)
+		g.sprite("lock",Rect2(c+Vector2(18,-43),Vector2(22,25)),Color("c4c4c4"))
+		if g.REWARDS.has(n) or g.BALL_REWARDS.has(n): chest(g,n,c)
+		return
+	g.sprite(name,box)
 	if n>g.PART_SIZE:
 		for j in 4:
 			var pos=c+Vector2((1 if j%2 else -1)*(75+4*j),52+round(5*sin(clock*1.4+j+n))+j*5)
@@ -236,20 +260,29 @@ func island(g,n,fade):
 	elif not lit:
 		g.draw_rect(Rect2(c+Vector2(18,-42),Vector2(22,26)),Color.BLACK)
 		g.sprite("lock",Rect2(c+Vector2(21,-39),Vector2(17,20)),ink)
-	if g.REWARDS.has(n): chest(g,n,c)
+	if g.REWARDS.has(n) or g.BALL_REWARDS.has(n): chest(g,n,c)
+
+func shift(n,y,fade):
+	var noise=sin(n*14.1+y*91.7+floor(clock*8.0)*12.6)
+	if noise < -0.5 and fade<0.7: return INF
+	return round(noise*30.0*(1-fade))
+
+func visibility(g,n):
+	var chapter=ceili(n/float(g.PART_SIZE))
+	if chapter not in g.cfg.parts: return 0.32
+	if cleared>0 and cleared%g.PART_SIZE==0 and n>cleared and n<=cleared+g.PART_SIZE:
+		if phase in ["choice","chest"]: return 0.32
+		if phase=="resolve": return lerpf(0.32,1.0,smoothstep(0.0,0.60,timer))
+	return 1.0
 
 func paint(g):
 	for s in stars:
 		var loc=Vector2(s.x,fposmod(s.y+round(camera*0.35),2000))
 		if loc.y<g.height: g.draw_rect(Rect2(loc,Vector2(2,2)),Color.WHITE)
-	var fade=0.29 if 2 not in g.cfg.parts else 1.0
-	if cleared==g.PART_SIZE and active>cleared:
-		if phase in ["choice","chest"]: fade=0.29
-		elif phase=="resolve": fade=lerpf(0.29,1,smoothstep(0,0.60,timer))
 	for n in range(1,count):
-		if point(n).y>=HEADER and point(n+1).y<g.height: path(g,n,fade if n>=g.PART_SIZE else 1.0)
+		if point(n).y>=HEADER and point(n+1).y<g.height: path(g,n,visibility(g,n+1))
 	for n in range(1,count+1):
-		island(g,n,fade if n>g.PART_SIZE else 1.0)
+		island(g,n,visibility(g,n))
 	var feet=hero_pos(active if phase=="" else cleared)
 	if phase=="travel":
 		var t=smoothstep(0,MOVE_TIME,timer)
@@ -259,7 +292,7 @@ func paint(g):
 		feet=feet.bezier_interpolate(a+Vector2(0,-92),b+Vector2(0,-80),goal,t)
 	character(g,g.cfg.hero,feet,72,phase=="travel")
 	g.draw_rect(Rect2(0,0,444,HEADER),Color.BLACK)
-	g.letters("LEVELS",Vector2(222,49),39,223)
+	g.letters("STORY MODE",Vector2(229,49),31,272)
 	g.draw_rect(Rect2(16,HEADER-4,412,3),Color.WHITE)
 	if phase=="choice":
 		var mid=round(g.height*0.5)
@@ -267,8 +300,12 @@ func paint(g):
 		var box=Rect2(24,mid-289,396,578)
 		g.draw_rect(box,Color.BLACK)
 		g.border(box,5,Color.WHITE)
-		g.letters("NEW CHARACTER",Vector2(222,mid-232),27,348)
+		var small=g.BALL_REWARDS.has(cleared)
+		g.letters("NEW BALL" if small else "NEW CHARACTER",Vector2(222,mid-232),27,348)
 		g.letters("UNLOCKED!",Vector2(222,mid-192),29,320)
-		var id=g.REWARDS[cleared]
-		character(g,id,Vector2(222,mid+28),194)
-		g.letters(g.HEROES[id].to_upper(),Vector2(222,mid+56),27,300)
+		if small:
+			g.sprite(g.BALL_REWARDS[cleared],Rect2(159,mid-106,126,126))
+		else:
+			var id=g.REWARDS[cleared]
+			character(g,id,Vector2(222,mid+(28 if id<3 else 52)),194)
+			if id<3: g.letters(g.HEROES[id].to_upper(),Vector2(222,mid+56),27,300)

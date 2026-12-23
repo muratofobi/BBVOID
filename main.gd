@@ -7,15 +7,19 @@ const PINK = Color("ff25d6")
 const WHITE = Color.WHITE
 const STEP = 1.0/120.0
 const Map = preload("res://void_map.gd")
-const HEROES = ["robot","moth","courier"]
-const REWARDS = {5:1,10:2}
+const HEROES = ["robot","moth","courier","diver","knight"]
+const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
+var skins = ["plain"] + BALL_REWARDS.values()
+var ranks = preload("res://game_center.gd").new()
+var previous_best = 0
+const REWARDS = {5:1,10:2,15:3,20:4}
 const PART_SIZE = 5
 const TEXT = {
-	"endless":"ENDLESS MODE","levels":"LEVEL MODE","retry":"PLAY AGAIN",
-	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"LEVELS",
+	"endless":"ENDLESS MODE","levels":"STORY MODE","retry":"PLAY AGAIN",
+	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"STORY MODE",
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {version=2,unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
+var cfg = {version=3,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
 var world = Map.new()
@@ -46,7 +50,12 @@ func _ready():
 	read_save()
 	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","lock"]:
 		images[key]=load("res://art/"+key+".png")
+	for key in ["diver","knight","ball_chest"]:
+		images[key]=load("res://art/"+key+".png")
+	for pattern in BALL_REWARDS.values():
+		images[pattern]=load("res://art/ball_"+pattern+".png")
 	world.load_art(self)
+	ranks.start(self)
 	for key in ["unlock","walk","chest","reward","resolve","music","fire","hit","tap","bonus","break","win","loss"]:
 		var player = music if key=="music" else AudioStreamPlayer.new()
 		add_child(player)
@@ -75,9 +84,17 @@ func read_save():
 		if cfg.hero not in cfg.heroes: cfg.heroes.append(cfg.hero)
 		var cleared=5 if cfg.unlocked>=5 else cfg.unlocked-1
 		for level in range(1,cleared+1): complete(level)
-		cfg.version=2
+	if cfg.version<3 or file.get_value("local","version",1)<3:
+		# A v0.2 save could have completed level 10 with no level 11 yet.
+		for level in cfg.completed:
+			grant(level)
+			cfg.unlocked=maxi(cfg.unlocked,mini(level+1,Board.STAGES.size()))
+		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
+			if part not in cfg.parts: cfg.parts.append(part)
+		cfg.version=3
 		if file.has_section_key("local","lang"): file.erase_section_key("local","lang")
 		save()
+	if cfg.ball not in skins or cfg.ball not in cfg.balls: cfg.ball="plain"
 
 func save():
 	for k in cfg:
@@ -90,15 +107,22 @@ func complete(level):
 	cfg.unlocked=max(cfg.unlocked,min(level+1,Board.STAGES.size()))
 	var part=ceili(cfg.unlocked/float(PART_SIZE))
 	if part not in cfg.parts: cfg.parts.append(part)
-	if REWARDS.has(level) and level not in cfg.claimed:
-		cfg.claimed.append(level)
+	grant(level)
+
+func grant(level):
+	if not (REWARDS.has(level) or BALL_REWARDS.has(level)): return
+	if level not in cfg.claimed: cfg.claimed.append(level)
+	if BALL_REWARDS.has(level):
+		var pattern=BALL_REWARDS[level]
+		if pattern not in cfg.balls: cfg.balls.append(pattern)
+	else:
 		var hero=REWARDS[level]
 		if hero not in cfg.heroes: cfg.heroes.append(hero)
 
 func volume():
 	for k in sounds:
 		var key = "music" if k=="music" else "sfx"
-		sounds[k].volume_db = -80 if cfg[key+"_off"] else linear_to_db(cfg[key]/10.0)
+		sounds[k].volume_db = -80 if cfg[key+"_off"] or cfg[key]==0 else linear_to_db(cfg[key]/10.0)
 
 func sound(key):
 	if not cfg.sfx_off:
@@ -143,11 +167,12 @@ func row(key,y,caption="",size=36):
 func layout():
 	controls.clear()
 	var mid = round(height*0.5)
-	if screen in ["modes","skin","settings","character","ball"]:
+	if screen in ["modes","skin","settings","character","ball","rankings"]:
 		add("back",37,36,68,54)
 	match screen:
 		"home":
 			add("gear",344,33,66,65)
+			add("shop",107,mid-219,232,71,"",37)
 			add("play",31,mid-96,381,140,"",80)
 			add("skin",107,mid+96,232,71,"",37)
 		"modes":
@@ -162,17 +187,25 @@ func layout():
 				add("continue",60,mid+180,324,66,"",26)
 			elif world.phase=="":
 				add("back",24,28,52,42)
-		"character":
-			for i in 3:
-				add("hero"+str(i),10+143*i,mid-115,137,230)
-		"ball":
-			add("white",174,mid-48,96,96)
+		"character","ball":
+			var hero_page=screen=="character"
+			var w=137 if hero_page else 96
+			var h=230 if hero_page else 96
+			var gap=7 if hero_page else 23
+			for i in (HEROES.size() if hero_page else skins.size()):
+				var per_row=3 if i<3 else 2
+				var x=222+(i%3-(per_row-1)/2.0)*(w+gap)-w*0.5
+				var y=mid-(h+12 if i<3 else -12)
+				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
+		"rankings":
+			add("global",22,135,194,65,"",23)
+			add("friends",228,135,194,65,"",23)
 		"settings":
 			for i in 2:
 				var key = ["sfx","music"][i]
 				var y = mid-140+104*i
 				add(key+"-",31,y,64,72,"-",28)
-				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] else str(cfg[key]*10)+"%"),23)
+				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] or cfg[key]==0 else str(cfg[key]*10)+"%"),23)
 				add(key+"+",349,y,64,72,"+",28)
 			add("buzz",31,mid+68,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
 		"game":add("pause",396,14,27,27)
@@ -182,6 +215,9 @@ func layout():
 			row("home",mid+135)
 		"result":
 			if board.stage: row("map",mid-45)
+			else:
+				add("global",31,mid-66,185,72,"",22)
+				add("friends",228,mid-66,185,72,"",22)
 			row("retry",mid+90)
 			row("home",mid+225)
 
@@ -208,6 +244,9 @@ func open_map(cleared=0):
 
 func begin(level):
 	if level<0 or level>cfg.unlocked or level>Board.STAGES.size(): return
+	if level==0:
+		previous_best=cfg.best_v2
+		ranks.start_run()
 	board.start(level,bottom)
 	accumulator=0.0
 	show_screen("game")
@@ -215,24 +254,38 @@ func begin(level):
 func activate(k):
 	match k:
 		"play": show_screen("modes")
-		"back": show_screen({"levels":"modes","ball":"skin","character":"skin","settings":settings_from}.get(screen,"home"))
+		"back": show_screen({"rankings":"result","levels":"modes","ball":"skin","character":"skin","settings":settings_from}.get(screen,"home"))
 		"gear","settings":
 			settings_from=screen
 			show_screen("settings")
 		"levels","map": open_map()
 		"equip","continue":
 			if world.phase!="choice": return
-			if k=="equip": cfg.hero=REWARDS[world.cleared]
+			if k=="equip":
+				if BALL_REWARDS.has(world.cleared): cfg.ball=BALL_REWARDS[world.cleared]
+				else: cfg.hero=REWARDS[world.cleared]
 			world.advance(self)
 		"endless": begin(0)
 		"pause": show_screen("pause")
 		"resume": show_screen("game")
 		"retry": begin(board.stage)
-		"white": pass
+		"shop": return
+		"global","friends":
+			if board.stage!=0: return
+			show_screen("rankings")
+			ranks.refresh(k)
 		"buzz": cfg.buzz=not cfg.buzz
 		"sfx","music": cfg[k+"_off"]=not cfg[k+"_off"]
 		_:
-			if k.begins_with("hero"):
+			if k.begins_with("skinball"):
+				var skin=skins[int(k.right(1))]
+				if skin in cfg.balls:
+					cfg.ball=skin
+					hint_time=0
+				else:
+					hint="UNLOCK AT LEVEL "+str(BALL_REWARDS.find_key(skin))
+					hint_time=1.8
+			elif k.begins_with("hero"):
 				var hero=k.right(1).to_int()
 				if hero in cfg.heroes:
 					cfg.hero=hero
@@ -243,8 +296,8 @@ func activate(k):
 			elif k.ends_with("+") or k.ends_with("-"):
 				var key=k.left(-1)
 				var amount = cfg[key]+(1 if k.ends_with("+") else -1)
-				cfg[key]=clampi(amount,1,10)
-				cfg[key+"_off"]=amount<=0
+				cfg[key]=clampi(amount,0,10)
+				if amount>0: cfg[key+"_off"]=false
 			else: show_screen(k)
 	volume()
 	save()
@@ -254,7 +307,9 @@ func activate(k):
 func finish():
 	var first_clear=board.result=="win" and board.stage not in cfg.completed
 	if first_clear: complete(board.stage)
-	if not board.stage: cfg.best_v2=max(cfg.best_v2,board.score)
+	if not board.stage:
+		cfg.best_v2=max(cfg.best_v2,board.score)
+		if board.score>previous_best: ranks.record(self,board.score)
 	save()
 	sound(board.result)
 	if first_clear: open_map(board.stage)
@@ -328,6 +383,7 @@ func _input(e):
 		queue_redraw()
 
 func _process(dt):
+	ranks.tick(self,dt)
 	if action!="":
 		wait-=dt
 		if wait<=0:
@@ -398,14 +454,21 @@ func button_art(item,offset,col):
 		"play":
 			border(r,8,col)
 			sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)
-		"white":
-			border(r,5,col)
-			sprite("ball",Rect2(c-Vector2(7,7),Vector2(14,14)),col)
 		_:
+			if item.key.begins_with("skinball"):
+				var skin=skins[int(item.key.right(1))]
+				var available=skin in cfg.balls
+				var ink=NEON if skin==cfg.ball else (col if available else Color("484848"))
+				border(r,5,ink)
+				sprite("ball" if skin=="plain" else skin,Rect2(c-Vector2(21,21),Vector2(42,42)),col if available else ink)
+				if not available: sprite("lock",Rect2(r.end-Vector2(25,28),Vector2(18,21)))
+				return
+			if screen=="rankings" and item.key==ranks.scope: col=NEON
 			if item.key.begins_with("hero"):
 				var i = int(item.key.right(1))
 				var icon=HEROES[i]
 				var size=images[icon].get_size()
+				size=(size*minf(1.0,118.0/size.x)).round()
 				var dest=Rect2((c-size*0.5).round(),size)
 				if i in cfg.heroes:
 					if i==cfg.hero: border(r,4,NEON if col.a==1 else col)
@@ -414,7 +477,7 @@ func button_art(item,offset,col):
 					sprite(icon+"_shadow",dest,Color("363636"))
 					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
 			else:
-				border(r,7 if r.size.x>300 or item.key=="skin" else 5,col)
+				border(r,7 if r.size.x>300 or item.key in ["skin","shop"] else 5,col)
 				letters(item.text,c,item.size,r.size.x-42,col)
 
 func block_art(b,offset,col):
@@ -464,16 +527,19 @@ func gameplay():
 			var size = 6 if i in [0,9] else 5
 			draw_rect(Rect2((point-Vector2.ONE*size*0.5).round(),Vector2.ONE*size),WHITE)
 			i+=1
+	var skin="ball" if cfg.ball=="plain" else cfg.ball
 	for ball in board.balls:
-		sprite("ball",Rect2((ball.pos-Vector2(7,7)).round(),Vector2(14,14)))
+		sprite(skin,Rect2((ball.pos-Vector2(7,7)).round(),Vector2(14,14)))
 	if not board.firing or board.pending or board.returned>=0:
 		var x = board.returned if board.firing and board.returned>=0 else board.origin
-		sprite("ball",Rect2(round(x)-7,bottom-14,14,14))
+		sprite(skin,Rect2(round(x)-7,bottom-14,14,14))
 
 func _draw():
 	if screen=="game": gameplay()
 	elif screen=="levels": world.paint(self)
-	elif screen=="character" and hint_time>0: letters(hint,Vector2(222,height*0.5+177),21,395)
+	elif screen=="rankings": ranks.paint(self)
+	elif screen in ["character","ball"] and hint_time>0:
+		letters(hint,Vector2(222,height*0.5+(284 if screen=="character" else 158)),21,395)
 	elif screen=="result":
 		var mid=round(height*0.5)
 		letters(label(board.result),Vector2(222,mid-258),40,400)
