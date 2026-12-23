@@ -1,0 +1,287 @@
+extends RefCounted
+
+# Each row contains seven cells. Positive numbers are HP, negative HP denotes
+# a triangle, and P is a pickup. Row order is top to bottom.
+const P = 10000
+const STAGES = [
+	[[0,0,1,1,1,0,0],[0,0,0,P,0,0,0]],
+	[[0,1,0,2,0,1,0],[0,0,1,0,1,0,0],[0,P,0,1,0,P,0]],
+	[[0,1,1,0,1,1,0],[1,0,0,-1,0,0,1],[0,-1,0,P,0,-1,0],[0,0,P,0,P,0,0]],
+	[[1,0,2,0,2,0,1],[0,-1,0,1,0,-1,0],[1,P,0,-2,0,P,1],[0,0,1,P,1,0,0]],
+	[[1,1,0,2,0,1,1],[0,-2,0,1,0,-2,0],[1,P,-1,0,-1,P,1],[0,1,0,2,0,1,0],[0,0,-1,P,-1,0,0]]
+]
+const R = 7.0
+const HALF = 26.5
+const LEFT = 13.0
+const RIGHT = 431.0
+const TOP = 64.0
+const PITCH = 61.0
+var pitch = PITCH
+const SPEED = 585.0
+const DELAY = 0.115
+const FLASH = 0.075
+const BREAK_POINTS = 100
+const COMBO = 25
+const CIRCLE_FROM = 12
+const CIRCLE_CHANCE = 0.024
+const INF_DIST = 1e8
+const CORNERS = [Vector2(-HALF,-HALF),Vector2(HALF,-HALF),Vector2(HALF,HALF),Vector2(-HALF,HALF)]
+var blocks = []
+var balls = []
+var sparks = []
+var stage = 1
+var turn = 1
+var score = 0
+var count = 1
+var bonus = 0
+var broken = 0
+var pending = 0
+var delay = 0.0
+var baseline = 840.0
+var origin = 222.0
+var returned = -1.0
+var direction = Vector2.UP
+var firing = false
+var result = ""
+var rng = RandomNumberGenerator.new()
+signal sound(kind)
+
+func start(level, bottom):
+	broken = 0
+	bonus = 0
+	delay = 0.0
+	stage = level
+	baseline = bottom
+	pitch = PITCH
+	var rows_to_floor = floor((bottom-166.0)/PITCH)
+	if bottom-166.0-rows_to_floor*PITCH<2*R:
+		pitch = (bottom-166.0)/rows_to_floor
+	turn = 1
+	score = 0
+	count = 1
+	origin = 222.0
+	returned = -1.0
+	result = ""
+	firing = false
+	pending = 0
+	blocks.clear()
+	balls.clear()
+	sparks.clear()
+	if stage:
+		var rows = STAGES[stage-1]
+		for i in rows.size():
+			for x in 7:
+				var v = rows[i][x]
+				if v:
+					add_cell(x,i,v)
+	else:
+		for i in 3:
+			endless_row(i)
+
+func add_cell(x, row, value, orb=false):
+	var shape = "orb" if orb else ("triangle" if value<0 else ("plus_one" if value==P else "block"))
+	var corner = rng.randi_range(0,3)
+	var c = Vector2(43+60*x,139.5+row*pitch)
+	var points = []
+	var edges = []
+	for i in 4:
+		if shape!="triangle" or i!=(corner+2)%4:
+			points.append(CORNERS[i])
+	for i in points.size():
+		var e = points[(i+1)%points.size()] - points[i]
+		edges.append([points[i],e.normalized(),e.length(),e.normalized().orthogonal()])
+	blocks.append({pos=c,hp=abs(value),kind=shape,corner=corner,edges=edges,flash=0.0})
+
+func endless_row(row):
+	var slots = [0,1,2,3,4,5,6]
+	for i in range(6,0,-1):
+		var j = rng.randi_range(0,i)
+		var temp = slots[i]
+		slots[i] = slots[j]
+		slots[j] = temp
+	var amount = min(5,3+int(turn/6.0))
+	var hp = 1+int((turn-1)/3.0)
+	for i in amount:
+		var orb = turn>=CIRCLE_FROM and rng.randf()<CIRCLE_CHANCE
+		var tri = turn>=4 and rng.randf()<0.2
+		var value = rng.randi_range(max(1,hp-1),hp+int(turn/7.0))
+		add_cell(slots[i],row,-value if tri else value,orb)
+	if (turn>1 or row==2) and turn%3!=0:
+		add_cell(slots[amount],row,P)
+
+func launch():
+	return Vector2(origin,baseline-R)
+
+func aim(v):
+	if v.length()<9 or v.y>=0:
+		return Vector2.ZERO
+	return Vector2(v.x,min(v.y,-abs(v.x)*0.18)).normalized()
+
+func fire(d):
+	if firing or result or d==Vector2.ZERO:
+		return
+	direction = d
+	firing = true
+	returned = -1.0
+	broken = 0
+	bonus = 0
+	pending = count
+	delay = 0.0
+	sound.emit("fire")
+
+# Time of entry of a ray into a disk. Reject the departing root.
+func disk(p:Vector2,d:Vector2,r:float)->float:
+	var along = -p.dot(d)
+	if along<=0: return INF_DIST
+	var delta = r*r - p.cross(d)**2
+	if delta<=0.00001: return INF_DIST
+	return maxf(0,along-sqrt(delta))
+
+# Sweep the ball against offset edges and round vertex caps.
+func trace(p:Vector2,d:Vector2,limit:float):
+	var best = limit
+	var normal = Vector2.ZERO
+	var hit = null
+	if abs(d.x)>0.000001:
+		var tx = ((RIGHT-R if d.x>0 else LEFT+R)-p.x)/d.x
+		if tx<=best:
+			best = maxf(tx,0)
+			normal = Vector2.LEFT if d.x>0 else Vector2.RIGHT
+	if abs(d.y)>0.000001:
+		var ty = ((baseline-R if d.y>0 else TOP+R)-p.y)/d.y
+		if ty<=best:
+			best = maxf(ty,0)
+			normal = Vector2.UP if d.y>0 else Vector2.DOWN
+	if normal==Vector2.UP: hit = "floor"
+	for b in blocks:
+		if b.kind=="plus_one" or b.hp<=0: continue
+		var q:Vector2 = p-b.pos
+		if abs(q.x)>HALF+R+best or abs(q.y)>HALF+R+best: continue
+		if b.kind=="orb":
+			var t = disk(q,d,HALF+R)
+			if t<best:
+				best=t
+				normal=(q+t*d).normalized()
+				hit=b
+			continue
+		for edge in b.edges:
+			var a:Vector2 = q-edge[0]
+			var n:Vector2 = edge[3]
+			var dot = d.dot(n)
+			if dot < -0.000001:
+				var t = (R-a.dot(n))/dot
+				if t>=-0.0001 and t<best:
+					var projection = (a+d*t).dot(edge[1])
+					if projection>=0 and projection<=edge[2]:
+						best=maxf(t,0)
+						normal=n
+						hit=b
+			var cap = disk(a,d,R)
+			if cap<best:
+				best=cap
+				normal=(a+d*cap).normalized()
+				hit=b
+	return [best,normal,hit]
+
+func reflect(d,n):
+	var v = d.bounce(n).normalized()
+	# Avoid an endless horizontal path between parallel walls.
+	if abs(v.y)<0.025 and abs(n.x)>0.999:
+		v = Vector2(v.x,0.08).normalized()
+	return v
+
+func guide(d):
+	var dots = []
+	var p = launch()
+	for i in 10:
+		var left = 21.0 if i==0 else 17.0
+		for j in 12:
+			if left<=0.00001: break
+			var h = trace(p,d,left)
+			p += d*h[0]
+			left -= h[0]
+			if h[1]!=Vector2.ZERO:
+				if h[2] is String: return dots
+				d = reflect(d,h[1])
+				p += h[1]*0.002
+				left -= 0.002
+		dots.append(p)
+	return dots
+
+func strike(b, contact):
+	b.hp -= 1
+	b.flash = FLASH
+	sparks.append({pos=contact,time=FLASH})
+	if b.hp<=0:
+		score += BREAK_POINTS+COMBO*broken
+		broken += 1
+	sound.emit("break" if b.hp<=0 else "hit")
+
+func move_ball(ball, distance):
+	for pass_index in 24:
+		if distance<=0.00001: break
+		var h = trace(ball.pos,ball.dir,distance)
+		for b in blocks:
+			if b.kind=="plus_one" and b.hp>0 and disk(ball.pos-b.pos,ball.dir,R+12)<=h[0]:
+				b.hp = 0
+				bonus += 1
+				sound.emit("bonus")
+		ball.pos += ball.dir*h[0]
+		distance -= h[0]
+		if h[1]==Vector2.ZERO: break
+		if h[2] is String:
+			ball.remaining = distance
+			return true
+		if h[2]!=null:
+			strike(h[2],ball.pos-R*h[1])
+		ball.dir = reflect(ball.dir,h[1])
+		ball.pos += h[1]*0.002
+		distance -= 0.002
+	return false
+
+func step(dt):
+	if not firing: return
+	delay -= dt
+	if pending and delay<=0:
+		balls.append({pos=launch(),dir=direction})
+		pending -= 1
+		delay += DELAY
+	var active = []
+	var first = -1.0
+	var landing = returned
+	for ball in balls:
+		if move_ball(ball,dt*SPEED):
+			if returned<0 and ball.remaining>first:
+				first=ball.remaining
+				landing=ball.pos.x
+		else: active.append(ball)
+	returned=landing
+	balls = active
+	if balls.is_empty() and pending==0:
+		firing = false
+		origin = returned
+		count += bonus
+		end_turn()
+
+func end_turn():
+	blocks = blocks.filter(func(b):return b.hp>0)
+	if stage and not blocks.any(func(b):return b.kind!="plus_one"):
+		result = "win"
+		return
+	turn += 1
+	for b in blocks:
+		b.pos.y += pitch
+		if b.pos.y+HALF>=baseline-0.001:
+			if b.kind!="plus_one":
+				result = "loss"
+				return
+			b.hp = 0
+	if not stage: endless_row(0)
+
+func visuals(dt):
+	for b in blocks:
+		b.flash = max(0,b.flash-dt)
+	for s in sparks:
+		s.time -= dt
+	sparks = sparks.filter(func(s):return s.time>0)
+	blocks = blocks.filter(func(b):return b.hp>0 or b.flash>0)
