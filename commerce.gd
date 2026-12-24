@@ -2,8 +2,7 @@ extends RefCounted
 
 const ITEMS = {
 	"com.mcosoft.bbvoid.starter": 5,
-	"com.mcosoft.bbvoid.void": 6,
-	"com.mcosoft.bbvoid.sylva": 7
+	"com.mcosoft.bbvoid.void": 6
 }
 var native
 var prices = {}

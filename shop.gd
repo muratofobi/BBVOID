@@ -27,7 +27,7 @@ const STORIES = [
 const CHARACTERS = [
 	{title=TITLES[5],art="hollow",hero=5,cost=1600,currency="coin"},
 	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
-	{title=TITLES[7],art="sylva",hero=7,sku="com.mcosoft.bbvoid.sylva"}
+	{title=TITLES[7],art="sylva",hero=7,cost=2800,currency="coin"}
 ]
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
 const PAGE_WIDTH = 400
@@ -373,7 +373,7 @@ func layout(g):
 				var id=product.hero
 				var caption="EQUIP" if id!=g.cfg.hero else "EQUIPPED"
 				if id not in g.cfg.heroes:
-					caption="COMING SOON" if id==7 and not g.commerce.native else "AVAILABLE IN SHOP"
+					caption="AVAILABLE IN SHOP"
 					if id in g.REWARDS.values():
 						caption="UNLOCK AT LEVEL "+str(g.REWARDS.find_key(id))
 				g.add("wear",34,g.height-111,376,78,caption,24,id in g.cfg.heroes)

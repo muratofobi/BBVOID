@@ -28,7 +28,7 @@ const TEXT = {
 	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"STORY MODE",
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {games_since_ad=0,paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -274,6 +274,7 @@ func begin(level):
 	if level==0:
 		previous_best=cfg.best_v2
 		ranks.start_run()
+	if commerce.native: commerce.native.store_command("preloadInterstitial")
 	settled=false
 	pending_clear=0
 	board.start(level,bottom,cfg.story_balls)
@@ -347,10 +348,13 @@ func finish():
 	if not board.stage:
 		cfg.best_v2=max(cfg.best_v2,board.score)
 		if board.score>previous_best: ranks.record(self,board.score)
+	cfg.games_since_ad=(cfg.games_since_ad+1)%2
 	save()
 	sound(board.result)
 	pending_clear=board.stage if first_clear else 0
 	show_screen("result")
+	if cfg.games_since_ad==0 and commerce.native:
+		commerce.native.store_command("interstitial")
 
 func _notification(what):
 	if not is_node_ready(): return

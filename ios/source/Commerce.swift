@@ -13,6 +13,8 @@ public func command(_ input: UnsafePointer<CChar>, _ reply: @escaping StoreReply
         store.reply = reply
         switch action {
         case "ad": store.showAd()
+        case "preloadInterstitial": store.preloadInterstitial(); return
+        case "interstitial": store.showInterstitial(); return
         case "privacy": await store.privacy()
         case "start": store.consent()
         default: break
@@ -30,6 +32,11 @@ final class Commerce: NSObject, FullScreenContentDelegate {
     static let shared = Commerce()
     var reply: StoreReply?
     private var ad: RewardedAd?
+    private var interstitial: InterstitialAd?
+    private var loadedAt = Date.distantPast
+    private var loadingInterstitial = false
+    private var showingInterstitial: InterstitialAd?
+    private var consentRevision = 0
     private var earned = false
     private var loading = false
     private var started = false
@@ -58,16 +65,48 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         guard ad == nil else { return }
         do { try await ConsentForm.presentPrivacyOptionsForm(from: presenter) }
         catch { emit("privacyFailed") }
+        consentRevision += 1
+        interstitial = nil
         configure()
     }
     private func configure() {
         emit("privacy", ["required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required ? "1" : "0"])
-        guard ConsentInformation.shared.canRequestAds, !started else { return }
-        started = true
-        MobileAds.shared.start(completionHandler: nil)
+        guard ConsentInformation.shared.canRequestAds else { return }
+        if !started {
+            started = true
+            MobileAds.shared.start(completionHandler: nil)
+        }
+        preloadInterstitial()
+    }
+    func preloadInterstitial() {
+        guard started, ConsentInformation.shared.canRequestAds,
+              !loadingInterstitial, showingInterstitial == nil else { return }
+        if interstitial != nil && Date().timeIntervalSince(loadedAt) < 3600 { return }
+        interstitial = nil
+        loadingInterstitial = true
+        let revision = consentRevision
+        Task {
+            defer { loadingInterstitial = false }
+            // Google's iOS interstitial demo unit.
+            guard let loaded = try? await InterstitialAd.load(
+                with: "ca-app-pub-3940256099942544/4411468910", request: Request()
+            ), revision == consentRevision, ConsentInformation.shared.canRequestAds else { return }
+            interstitial = loaded
+            loadedAt = Date()
+        }
+    }
+    func showInterstitial() {
+        // Never wait for an ad or present it later during gameplay.
+        guard let loaded = interstitial, Date().timeIntervalSince(loadedAt) < 3600,
+              !loading, ad == nil, showingInterstitial == nil, ConsentInformation.shared.canRequestAds,
+              let vc = presenter, vc.presentedViewController == nil else { return }
+        interstitial = nil
+        showingInterstitial = loaded
+        loaded.fullScreenContentDelegate = self
+        loaded.present(from: vc)
     }
     func showAd() {
-        guard !loading, ad == nil else { return }
+        guard !loading, ad == nil, showingInterstitial == nil else { emit("noAd"); return }
         guard started, ConsentInformation.shared.canRequestAds else {
             emit("noAd")
             if !started { consent() }
@@ -89,11 +128,13 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         }
     }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        if showingInterstitial != nil { showingInterstitial = nil; return }
         guard self.ad != nil else { return }
         self.ad = nil
         emit(earned ? "reward" : "noAd")
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        if showingInterstitial != nil { showingInterstitial = nil; return }
         self.ad = nil
         emit("noAd")
     }
@@ -103,7 +144,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
 @MainActor
 final class Purchases {
     static let shared = Purchases()
-    private let ids = ["starter", "void", "sylva"].map { "com.mcosoft.bbvoid." + $0 }
+    private let ids = ["starter", "void"].map { "com.mcosoft.bbvoid." + $0 }
     private var products = [String: Product]()
     private var waiting = [String: StoreKit.Transaction]()
     private var listener: Task<Void, Never>?
