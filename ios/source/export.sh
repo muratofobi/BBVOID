@@ -38,6 +38,9 @@ export PATH="$work/venv/bin:$PATH"
 git archive HEAD | tar -x -C "$work/game"
 cd "$work/game"
 GODOT_SRC="$work/engine" bash ios/source/build.sh
+# Enable mobile texture import only in the disposable iOS checkout.
+printf '\n[rendering]\ntextures/vram_compression/import_etc2_astc=true\n' >> project.godot
+test -s "$templates/ios.zip"
 cat >> export_presets.cfg <<PRESET
 
 [preset.1]
@@ -45,8 +48,12 @@ name="iOS"
 platform="iOS"
 runnable=true
 export_filter="all_resources"
+include_filter=""
+exclude_filter=""
 export_path="../ios/BBVOID.ipa"
 [preset.1.options]
+custom_template/debug="$templates/ios.zip"
+custom_template/release="$templates/ios.zip"
 application/app_store_team_id="$team"
 application/bundle_identifier="com.mcosoft.bbvoid"
 application/short_version="1.0"
