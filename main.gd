@@ -235,8 +235,7 @@ func layout():
 		"result":
 			if board.stage: row("map",mid-45)
 			else:
-				add("global",31,mid-66,185,72,"",22)
-				add("friends",228,mid-66,185,72,"",22)
+				add("leaderboard",31,mid-66,382,72,"LEADER BOARD",24)
 			row("retry",mid+90)
 			row("home",mid+225)
 
@@ -300,6 +299,10 @@ func activate(k):
 		"resume": show_screen("game")
 		"retry": begin(board.stage)
 		"shop": shop.open(self)
+		"leaderboard":
+			if board.stage!=0: return
+			show_screen("rankings")
+			ranks.refresh("global")
 		"global","friends":
 			if board.stage!=0: return
 			show_screen("rankings")
@@ -327,7 +330,7 @@ func finish():
 	if settled or screen!="game" or board.result=="": return
 	settled=true
 	var won=board.stage>0 and board.result=="win"
-	earned=(board.stage*10 if won else 0) if board.stage else int(board.score/10)
+	earned=(board.stage*10 if won else 0) if board.stage else int(board.score/50)
 	cfg.coin+=earned
 	var first_clear=won and board.stage not in cfg.completed
 	if first_clear:
