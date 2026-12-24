@@ -50,7 +50,8 @@ var pointer = -1
 var start_at = Vector2.ZERO
 var aiming = false
 var aim_dir = Vector2.ZERO
-var hold = -1.0
+const SPEEDS = [1, 2, 4]
+var speed = 1
 var height = 888.0
 var bottom = 840.0
 var accumulator = 0.0
@@ -235,7 +236,10 @@ func layout():
 				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] or cfg[key]==0 else str(cfg[key]*10)+"%"),23)
 				add(key+"+",349,y,64,72,"+",28)
 			add("buzz",31,mid+68,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
-		"game":add("pause",396,14,27,27)
+		"game":
+			for i in SPEEDS.size():
+				add(str(SPEEDS[i])+"x",231+51*i,11,43,34)
+			add("pause",396,14,27,27)
 		"pause":
 			row("resume",mid-135)
 			row("settings",mid)
@@ -252,7 +256,6 @@ func reset_input():
 	aiming=false
 	aim_dir=Vector2.ZERO
 	pointer=-1
-	hold=-1
 	pressed=""
 	action=""
 	wait=0
@@ -275,6 +278,7 @@ func begin(level):
 		previous_best=cfg.best_v2
 		ranks.start_run()
 	if commerce.native: commerce.native.store_command("preloadInterstitial")
+	speed=1
 	settled=false
 	pending_clear=0
 	board.start(level,bottom,cfg.story_balls)
@@ -304,6 +308,7 @@ func activate(k):
 				else: cfg.hero=REWARDS[world.cleared]
 			world.advance(self)
 		"endless": begin(0)
+		"1x","2x","4x": speed=int(k.left(1))
 		"pause": show_screen("pause")
 		"resume": show_screen("game")
 		"retry": begin(board.stage)
@@ -417,12 +422,10 @@ func _input(e):
 				sound("tap")
 				queue_redraw()
 				return
-		if screen=="game" and p.y>64:
-			if board.firing: hold=0.0
-			else: aiming=true
+		if screen=="game" and p.y>64 and not board.firing:
+			aiming=true
 	elif id==pointer:
 		pointer=-1
-		hold=-1
 		if e is InputEventScreenTouch and e.canceled:
 			reset_input()
 		elif screen=="shop" and shop.end_drag(self,p):
@@ -458,15 +461,12 @@ func _process(dt):
 		queue_redraw()
 	if screen!="game": return
 	board.visuals(dt)
-	if hold>=0: hold+=dt
-	var speed=2.0 if hold>1.0 else 1.0
 	accumulator+=min(dt,0.1)*speed
 	while accumulator>=STEP:
 		accumulator-=STEP
 		if not board.firing: break
 		board.step(STEP,speed)
 		if not board.firing:
-			hold=-1
 			accumulator=0
 			if not board.stage and board.score>cfg.best_v2:
 				cfg.best_v2=board.score
@@ -519,6 +519,10 @@ func button_art(item,offset,col):
 		shop.button(self,item,r,col)
 		return
 	match item.key:
+		"1x","2x","4x":
+			if item.key==str(speed)+"x": col=NEON
+			border(r,2,col)
+			multiplier(int(item.key.left(1)),c,16,col)
 		"gear":sprite("gear",r,col)
 		"back","pause":sprite(item.key,r,col)
 		"play":
@@ -579,6 +583,12 @@ func glow(item,col,button=false):
 			if button: button_art(item,offset,light)
 			else: block_art(item,offset,light)
 
+func multiplier(value,center,h,col):
+	var w = round(h*0.67)
+	var suffix = w+3
+	digits(value,center-Vector2(suffix*0.5,0),h,w,2,col)
+	letters("X",center+Vector2(str(value).length()*(w+2)*0.5,2),w,w,col)
+
 func launcher_rect(x, width_px):
 	var gap = Board.R + 4
 	var right = round(x) + gap
@@ -590,6 +600,15 @@ func draw_launcher():
 	var bounds = BACK_BOUNDS[id]
 	var x = board.returned if board.firing and board.returned >= 0 else board.origin
 	var box = launcher_rect(x, bounds.y)
+	# Leave room below the ball for the count even against a wall.
+	var half = (str(board.count).length()*12+11)*0.5
+	var side = -1 if box.position.x < x else 1
+	var cx = clampf(x-side*(half+4),Board.LEFT+half,Board.RIGHT-half)
+	if side>0:
+		box.position.x=maxf(box.position.x,cx+half+3)
+	else:
+		box.position.x=minf(box.position.x,cx-half-3-box.size.x)
+	multiplier(board.count,Vector2(cx,bottom+18),15,WHITE)
 	var src = Rect2(id * 160 + bounds.x, 0, box.size.x, box.size.y)
 	if box.position.x < x:
 		draw_set_transform(Vector2(box.end.x, box.position.y), 0, Vector2(-1, 1))
@@ -604,7 +623,7 @@ func gameplay():
 		digits("%02d"%board.stage,Vector2(78,27),27,18,6)
 	else:
 		var score = "%06d" % board.score
-		digits(score,Vector2(222,27),27,min(18,floor(132.0/score.length())-4),6)
+		digits(score,Vector2(92,27),27,min(18,floor(132.0/score.length())-4),6)
 	draw_rect(Rect2(9,59,426,5),WHITE)
 	draw_rect(Rect2(13,bottom,418,5),WHITE)
 	draw_launcher()
