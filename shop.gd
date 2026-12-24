@@ -49,8 +49,10 @@ var drag_start = 0.0
 var from_skin = false
 var text_lines = []
 var text_offset = 0.0
-var flash = 0.0
+var flash = 0.18
 var corner = 0
+var glitch_row = 0
+var glitch_item = 0
 var mystery_clock = 0.0
 var today = ""
 var ad_id = 0
@@ -321,14 +323,21 @@ func tick(g,dt):
 		g.queue_redraw()
 	var prev=flash
 	flash+=dt
-	if flash>=4.6:
-		flash=0
-		corner=(corner+5)%9
+	if flash>=3.0:
+		flash=fmod(flash,3.0)
+		var visible=[]
+		for n in 3:
+			for i in count(n):
+				visible.append(Vector2i(n,i))
+		if not visible.is_empty():
+			corner=(corner+1)%visible.size()
+			glitch_row=visible[corner].x
+			glitch_item=visible[corner].y
 		var day=Time.get_date_string_from_system(false)
 		if day!=today:
 			today=day
 			g.layout()
-	if flash<0.22 or prev<0.22: g.queue_redraw()
+	if flash<0.18 or prev<0.18: g.queue_redraw()
 
 func layout(g):
 	var mid=round(g.height/2)
@@ -430,7 +439,11 @@ func button(g,item,r,col):
 	if k.begins_with("arrow"):
 		triangle(g,c,1 if k.ends_with("R") else -1,col)
 		return
-	frame(g,r,col,3,not card or r.size.x>100)
+	var glitch=card and g.screen=="shop" and dialog=="" and flash<0.18 and int(k[4])==glitch_row and int(k[5])==glitch_item and item.get("page",pages[int(k[4])])==pages[int(k[4])] and not sliding(k)
+	var frame_rect=r
+	if glitch:
+		frame_rect.position.x+=1 if flash<0.09 else -1
+	frame(g,frame_rect,col,3,not card or r.size.x>100)
 	if col.a<1.0: return
 	if card:
 		var n=int(k[4])
@@ -444,10 +457,10 @@ func button(g,item,r,col):
 		var bar=Rect2(r.position.x+8,r.end.y-(35 if n==1 else 28),r.size.x-16,27 if n==1 else 21)
 		frame(g,bar,col,2,false)
 		price(g,p,bar,col)
-		if flash>0 and flash<0.22 and [0,3,5][n]+i==corner:
-			g.draw_rect(Rect2(r.end.x-16,y,10,3),g.NEON)
-			g.draw_rect(Rect2(r.end.x-5,y+4,8,2),g.PINK)
-			g.draw_rect(Rect2(r.end.x-24,y+8,8,2),g.NEON)
+		if glitch:
+			g.draw_rect(Rect2(frame_rect.end.x-22,y,14,3),g.NEON)
+			g.draw_rect(Rect2(frame_rect.end.x-5,y+5,7,2),Color("ff354e"))
+			g.draw_rect(Rect2(frame_rect.position.x+8,r.end.y-3,10,3),Color("ff354e"))
 	elif k.begins_with("shade"):
 		var i=int(k.right(1))
 		art(g,"ball" if pattern=="plain" else pattern,c,68,68,PALETTE[i])
