@@ -19,7 +19,7 @@ const TEXT = {
 	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"STORY MODE",
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {version=3,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
+var cfg = {version=3,story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
 var world = Map.new()
@@ -93,6 +93,13 @@ func read_save():
 			if part not in cfg.parts: cfg.parts.append(part)
 		cfg.version=3
 		if file.has_section_key("local","lang"): file.erase_section_key("local","lang")
+	var seed_balls = not file.has_section_key("local","story_balls")
+	if seed_balls:
+		var unique = {}
+		for level in cfg.completed:
+			unique[level] = true
+		cfg.story_balls = 1 + unique.size()
+	if seed_balls or file.get_value("local","version",1)<3:
 		save()
 	if cfg.ball not in skins or cfg.ball not in cfg.balls: cfg.ball="plain"
 
@@ -247,7 +254,7 @@ func begin(level):
 	if level==0:
 		previous_best=cfg.best_v2
 		ranks.start_run()
-	board.start(level,bottom)
+	board.start(level,bottom,cfg.story_balls)
 	accumulator=0.0
 	show_screen("game")
 
@@ -306,7 +313,9 @@ func activate(k):
 
 func finish():
 	var first_clear=board.result=="win" and board.stage not in cfg.completed
-	if first_clear: complete(board.stage)
+	if first_clear:
+		cfg.story_balls = board.count
+		complete(board.stage)
 	if not board.stage:
 		cfg.best_v2=max(cfg.best_v2,board.score)
 		if board.score>previous_best: ranks.record(self,board.score)
