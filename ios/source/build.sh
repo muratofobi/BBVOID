@@ -1,19 +1,22 @@
 #!/bin/bash
-# Run on macOS with the generated headers of Godot 4.7.2.
-set -eu
+# Compile only the bridge with the matching engine flags and generated headers.
+set -euo pipefail
 cd "$(dirname "$0")"
-: "${GODOT_SRC:?Set GODOT_SRC to the Godot 4.7.2 source directory}"
-sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+: "${GODOT_SRC:?Set GODOT_SRC to an unpacked Godot 4.7.2 source tree}"
 out=../plugins
 mkdir -p "$out"
+cp BBVoidGameKit.mm "$GODOT_SRC/"
+cat "$GODOT_SRC/SConstruct" > "$GODOT_SRC/SConstruct.bbvoid"
+cat >> "$GODOT_SRC/SConstruct.bbvoid" <<'SCONS'
+
+bridge = env.Clone()
+bridge.Append(CCFLAGS=["-fobjc-arc", "-fblocks"])
+obj = bridge.Object("BBVoidGameKit.mm")
+bridge.Alias("bbvoid_bridge", bridge.InstallAs("bbvoid_bridge.o", obj))
+SCONS
 for target in debug release; do
-    flags=(-DNDEBUG -O2)
-    if [[ "$target" = debug ]]; then flags=(-DDEBUG_ENABLED -DDEBUG_MEMORY_ALLOC -g); fi
-    xcrun --sdk iphoneos clang++ -arch arm64 -isysroot "$sdk" -miphoneos-version-min=14.0 \
-      -std=gnu++20 -fobjc-arc -fblocks -fno-exceptions -fvisibility=hidden \
-      -DUNIX_ENABLED -DIOS_ENABLED -DPTRCALL_ENABLED -DNEED_LONG_INT -DCOREAUDIO_ENABLED \
-      -I"$GODOT_SRC" -I"$GODOT_SRC/platform/ios" "${flags[@]}" -c BBVoidGameKit.mm -o "$out/GameKit.$target.o"
-    xcrun libtool -static -o "$out/BBVoidGameKit.$target.a" "$out/GameKit.$target.o"
+    (cd "$GODOT_SRC" && scons -f SConstruct.bbvoid platform=ios arch=arm64 target="template_$target" bbvoid_bridge -j4)
+    xcrun libtool -static -o "$out/BBVoidGameKit.$target.a" "$GODOT_SRC/bbvoid_bridge.o"
 done
 cat > "$out/BBVoidGameKit.gdip" <<'CONFIG'
 [config]
