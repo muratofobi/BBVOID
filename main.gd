@@ -8,6 +8,10 @@ const WHITE = Color.WHITE
 const STEP = 1.0/120.0
 const Map = preload("res://void_map.gd")
 const HEROES = ["robot","moth","courier","diver","knight","hollow","cat","sylva"]
+const HERO_BACKS = preload("res://art/hero_backs.png")
+# Visible left edge and width in each 160 px cell, in HEROES order.
+const BACK_BOUNDS = [Vector2i(29,100),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
+	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95)]
 const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
@@ -566,6 +570,25 @@ func glow(item,col,button=false):
 			if button: button_art(item,offset,light)
 			else: block_art(item,offset,light)
 
+func launcher_rect(x, width_px):
+	var gap = Board.R + 4
+	var right = round(x) + gap
+	var left = right if right + width_px <= Board.RIGHT else round(x) - gap - width_px
+	return Rect2(left, height - HERO_BACKS.get_height(), width_px, HERO_BACKS.get_height())
+
+func draw_launcher():
+	var id = clampi(int(cfg.hero), 0, HEROES.size()-1)
+	var bounds = BACK_BOUNDS[id]
+	var x = board.returned if board.firing and board.returned >= 0 else board.origin
+	var box = launcher_rect(x, bounds.y)
+	var src = Rect2(id * 160 + bounds.x, 0, box.size.x, box.size.y)
+	if box.position.x < x:
+		draw_set_transform(Vector2(box.end.x, box.position.y), 0, Vector2(-1, 1))
+		draw_texture_rect_region(HERO_BACKS, Rect2(Vector2.ZERO, box.size), src)
+		draw_set_transform(Vector2.ZERO)
+	else:
+		draw_texture_rect_region(HERO_BACKS, box, src)
+
 func gameplay():
 	if board.stage:
 		sprite("flag",Rect2(21,14,23,28))
@@ -575,6 +598,7 @@ func gameplay():
 		digits(score,Vector2(222,27),27,min(18,floor(132.0/score.length())-4),6)
 	draw_rect(Rect2(9,59,426,5),WHITE)
 	draw_rect(Rect2(13,bottom,418,5),WHITE)
+	draw_launcher()
 	var neon = PINK if ((not board.stage and board.turn>=12) or board.stage>=4) else NEON
 	for b in board.blocks:
 		if b.flash>0: glow(b,neon)
