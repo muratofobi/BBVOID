@@ -2,6 +2,14 @@ extends RefCounted
 
 const BOARD = "bbvoid.endless.alltime"
 const INTERVAL = 60.0
+const INK = Color("a5a6ba")
+const MEDALS = [Color("ffe327"),Color("c5d5e8"),Color("f19246")]
+const LIST_TOP = 196
+const ROW_HEIGHT = 55
+var offset = 0.0
+var start_offset = 0.0
+var waiting = false
+
 var plugin
 var scope = "global"
 var status = "GAME CENTER UNAVAILABLE"
@@ -39,15 +47,48 @@ func send_pending(g):
 		retry_in=INTERVAL
 		plugin.submit(BOARD,player,sending)
 
-func refresh(tab):
-	scope=tab
+func refresh(tab,keep=false):
 	request+=1
 	age=0
+	if not keep or scope!=tab or not plugin or player=="":
+		offset=0
+		rows=[]
+		mine={}
+		status="LOADING"
+	scope=tab
+	waiting=false
+	if not plugin: status="GAME CENTER UNAVAILABLE"
+	elif player=="": status="SIGN IN TO GAME CENTER"
+	else:
+		waiting=true
+		plugin.fetch(BOARD,player,scope=="friends",request)
+
+func failure(reason):
+	waiting=false
 	rows=[]
 	mine={}
-	if not plugin: return
-	status="SIGN IN TO GAME CENTER" if player=="" else "LOADING"
-	if player!="": plugin.fetch(BOARD,player,scope=="friends",request)
+	offset=0
+	status=reason
+
+func receive(g,event):
+	if not waiting or event.get("request",-1)!=request or event.get("scope","")!=scope: return
+	if not event.get("ok",false):
+		failure("CONNECTION ERROR" if event.get("network",false) else "GAME CENTER UNAVAILABLE")
+		return
+	var entries=event.get("rows",null)
+	var personal=event.get("mine",null)
+	if not entries is Array or not personal is Dictionary:
+		failure("GAME CENTER UNAVAILABLE")
+		return
+	for row in entries:
+		if not row is Dictionary or not row.has_all(["alias","rank","score"]):
+			failure("GAME CENTER UNAVAILABLE")
+			return
+	waiting=false
+	rows=entries
+	mine=personal
+	status="NO SCORES" if rows.is_empty() else ""
+	offset=minf(offset,limit(g))
 
 func tick(g,dt):
 	if not plugin: return
@@ -68,7 +109,7 @@ func tick(g,dt):
 		var raw=plugin.poll()
 		if raw=="": break
 		var event=JSON.parse_string(raw)
-		if not event is Dictionary or event.get("owner","")!=player: continue
+		if not event is Dictionary or player=="" or event.get("owner","")!=player: continue
 		if event.has("score"):
 			if event.ok and g.cfg.pending_scores.get(player,0)<=event.score:
 				g.cfg.pending_scores.erase(player)
@@ -76,31 +117,107 @@ func tick(g,dt):
 			if event.score==sending: sending=0
 			if event.ok:
 				send_pending(g)
-				if g.screen=="rankings": refresh(scope)
-		elif event.get("request",-1)==request:
-			rows=event.get("rows",[])
-			mine=event.get("mine",{})
-			status="" if not rows.is_empty() else ("NO SCORES" if event.ok else "UNAVAILABLE")
+				if g.screen=="rankings": refresh(scope,true)
+		else: receive(g,event)
 	if g.screen=="rankings":
-		if age>=INTERVAL: refresh(scope)
-		elif age>12 and status=="LOADING": status="UNAVAILABLE"
+		if waiting and age>12: failure("CONNECTION ERROR")
+		if age>=INTERVAL: refresh(scope,true)
 		g.queue_redraw()
 
+func footer(g):
+	return g.height-130
+
+func limit(g):
+	if rows.size()<=3: return 0.0
+	return maxf(0,502+(rows.size()-3)*ROW_HEIGHT-footer(g)+14)
+
+func in_list(g,y):
+	return y>=LIST_TOP and y<footer(g)
+
+func scroll(g,amount):
+	offset=clampf(offset+amount,0,limit(g))
+	g.queue_redraw()
+
+func drag(g,p):
+	offset=start_offset
+	scroll(g,g.start_at.y-p.y)
+
+func trophy(g,x,y,scale,col):
+	# The cup, handles and stepped base share one pixel grid.
+	var bands=[[-5,0,10,1],[-6,1,12,1],[-6,2,1,2],[5,2,1,2],[-4,2,8,3],
+		[-5,4,10,1],[-3,5,6,1],[-2,6,4,1],[-1,7,2,1],[-2,8,4,1],[-3,9,6,1]]
+	for b in bands:
+		g.draw_rect(Rect2(x+b[0]*scale,y+b[1]*scale,b[2]*scale,b[3]*scale),col)
+
+func username(g,value,center,width,h,left=false):
+	var text=String(value).replace("\n"," ").replace("\r"," ")
+	var glyphs=text.to_upper()
+	var supported=glyphs.length()<=floor(width/10.0)
+	for ch in glyphs:
+		if ch!=" " and ch!="." and not g.FONT.contains(ch): supported=false
+	if supported:
+		if left: center.x+=minf(width,(glyphs.length()-0.18)*h*0.95)*0.5
+		g.letters(glyphs,center,h,width)
+		return
+	# Preserve Game Center aliases outside the atlas, including mixed scripts.
+	var font=ThemeDB.fallback_font
+	var size=h
+	while size>14 and font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>width:
+		size-=1
+	if font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>width:
+		while text.length() and font.get_string_size(text+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>width:
+			text=text.left(-1)
+		text+="…"
+	var x=center.x if left else center.x-width/2
+	g.draw_string(font,Vector2(round(x),round(center.y+size*0.34)),text,HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_CENTER,width,size)
+
+func podium(g,i,dy):
+	var entry=rows[i]
+	var col=MEDALS[i]
+	var x=[222,85,359][i]
+	var y=dy+(205 if i==0 else 245)
+	trophy(g,x,y,5 if i==0 else 4,col)
+	username(g,entry.alias,Vector2(x,y+(74 if i==0 else 69)),127,16)
+	g.letters(str(int(entry.score)),Vector2(x,y+(104 if i==0 else 99)),18,124,col)
+	var h=83 if i==0 else 50
+	g.shop.frame(g,Rect2(x-65,dy+431-h,130,h),col,3,false)
+	g.letters(str(int(entry.rank)),Vector2(x,dy+431-h/2),32 if i==0 else 21,110,col)
+
 func paint(g):
-	g.letters("ENDLESS",Vector2(251,63),34,277)
-	if status!="": g.letters(status,Vector2(222,350),21,396)
-	for i in rows.size():
-		var row=rows[i]
-		var y=254+i*56
-		g.letters(str(int(row.rank)),Vector2(56,y),20,78)
-		g.letters(str(int(row.score)),Vector2(358,y),20,125)
-		# Game Center aliases may contain glyphs outside the pixel atlas.
-		var alias=String(row.alias).to_upper()
-		var supported=true
-		for ch in alias:
-			if ch!=" " and not g.FONT.contains(ch): supported=false
-		if supported: g.letters(alias,Vector2(194,y),18,176)
-		else: g.draw_string(ThemeDB.fallback_font,Vector2(106,y+7),row.alias,HORIZONTAL_ALIGNMENT_CENTER,176,18)
-	g.draw_rect(Rect2(24,660,396,3),Color.WHITE)
-	var rank=str(int(mine.rank)) if mine.get("rank",0)>0 else "-"
-	g.letters("YOUR RANK "+rank,Vector2(222,712),22,385)
+	offset=minf(offset,limit(g))
+	var dy=-round(offset)
+	var end=footer(g)
+	if status!="":
+		g.letters(status,Vector2(222,round((end+LIST_TOP)/2)),20,392)
+	else:
+		if dy+431>=LIST_TOP:
+			for i in mini(3,rows.size()): podium(g,i,dy)
+		if rows.size()>3 and dy+498>=LIST_TOP:
+			g.letters("RANK",Vector2(55,dy+472),14,63,INK)
+			g.letters("PLAYER",Vector2(147,dy+472),14,90,INK)
+			g.letters("SCORE",Vector2(389,dy+472),14,66,INK)
+			g.draw_rect(Rect2(22,dy+495,400,2),INK)
+		for i in range(3,rows.size()):
+			var y=dy+528+(i-3)*ROW_HEIGHT
+			if y-22>=end: break
+			if y+29<LIST_TOP: continue
+			var entry=rows[i]
+			g.letters(str(int(entry.rank)),Vector2(55,y),19,62)
+			username(g,entry.alias,Vector2(107,y),183,18,true)
+			var score=str(int(entry.score))
+			var width=minf(124,(score.length()-0.18)*18)
+			g.letters(score,Vector2(421-width/2,y),19,width)
+			if i+1<rows.size():
+				for x in range(24,420,10): g.draw_rect(Rect2(x,y+27,5,2),Color("383946"))
+	# Mask only the scroll viewport edges, keeping the tabs and footer pinned.
+	g.draw_rect(Rect2(0,-220,444,LIST_TOP+220),Color.BLACK)
+	g.draw_rect(Rect2(0,end,444,230),Color.BLACK)
+	g.letters("ENDLESS",Vector2(249,40),16,113,g.NEON)
+	g.letters("LEADERBOARD",Vector2(249,78),29,300)
+	g.shop.frame(g,Rect2(20,end,404,109),g.NEON,3,false)
+	g.draw_rect(Rect2(203,end+21,2,65),g.NEON)
+	g.letters("YOUR RANK",Vector2(112,end+31),14,155,g.NEON)
+	g.letters("BEST SCORE",Vector2(313,end+31),14,178,g.NEON)
+	var ranked=int(mine.get("rank",0))>0
+	g.letters(str(int(mine.rank)) if ranked else "-",Vector2(112,end+75),26,157)
+	g.letters(str(int(mine.score)) if ranked and mine.has("score") else "-",Vector2(313,end+75),26,180)

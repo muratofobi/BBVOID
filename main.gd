@@ -7,7 +7,7 @@ const PINK = Color("ff25d6")
 const WHITE = Color.WHITE
 const STEP = 1.0/120.0
 const Map = preload("res://void_map.gd")
-const HEROES = ["robot","moth","courier","diver","knight","hollow","cat"]
+const HEROES = ["robot","moth","courier","diver","knight","hollow","cat","sylva"]
 const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
@@ -55,7 +55,7 @@ func _ready():
 	read_save()
 	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","lock"]:
 		images[key]=load("res://art/"+key+".png")
-	for key in ["diver","knight","ball_chest","logo","cat","hollow","coin","remains","starter","void_bundle","colors","gift"]:
+	for key in ["diver","knight","ball_chest","logo","story_text","sylva","cat","hollow","coin","remains","starter","void_bundle","colors","gift"]:
 		images[key]=load("res://art/"+key+".png")
 	for pattern in BALL_REWARDS.values():
 		images[pattern]=load("res://art/ball_"+pattern+".png")
@@ -149,6 +149,9 @@ func resize():
 	if OS.has_feature("mobile") and not OS.has_feature("web"):
 		var safe = Rect2(DisplayServer.get_display_safe_area())
 		if safe.has_area(): area = area.intersection(safe)
+	fit_area(area)
+
+func fit_area(area):
 	var factor = min(area.size.x/444.0,area.size.y/795.0)
 	if factor<=0: return
 	scale = Vector2.ONE*factor
@@ -181,15 +184,15 @@ func row(key,y,caption="",size=36):
 func layout():
 	controls.clear()
 	var mid = round(height*0.5)
-	if screen in ["modes","skin","settings","character","ball","rankings"]:
+	if screen in ["modes","skin","settings","character","ball"]:
 		add("back",37,36,68,54)
 	match screen:
 		"shop","detail","color": shop.layout(self)
 		"home":
 			add("gear",373,16,52,51)
-			add("shop",107,mid-219,232,71,"",37)
-			add("play",31,mid-96,381,140,"",80)
-			add("skin",107,mid+96,232,71,"",37)
+			add("shop",107,mid-195,232,71,"",37)
+			add("play",31,mid-72,381,140,"",80)
+			add("skin",107,mid+120,232,71,"",37)
 		"modes":
 			row("endless",mid-71,"",42)
 			row("levels",mid+69,"",42)
@@ -213,8 +216,9 @@ func layout():
 				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
 				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
 		"rankings":
-			add("global",22,135,194,65,"",23)
-			add("friends",228,135,194,65,"",23)
+			add("back",24,35,48,38)
+			add("global",20,124,197,60,"",22)
+			add("friends",227,124,197,60,"",22)
 		"settings":
 			for i in 2:
 				var key = ["sfx","music"][i]
@@ -237,6 +241,7 @@ func layout():
 			row("home",mid+225)
 
 func reset_input():
+	if screen=="shop": shop.cancel_drag()
 	aiming=false
 	aim_dir=Vector2.ZERO
 	pointer=-1
@@ -306,13 +311,7 @@ func activate(k):
 				var skin=skins[int(k.right(1))]
 				shop.open_color(self,skin)
 			elif k.begins_with("hero"):
-				var hero=k.right(1).to_int()
-				if hero in cfg.heroes:
-					cfg.hero=hero
-					hint_time=0
-				else:
-					hint="AVAILABLE IN SHOP" if hero>=5 else "UNLOCK AT LEVEL "+str(REWARDS.find_key(hero))
-					hint_time=1.8
+				shop.profile(self,k.right(1).to_int())
 			elif k.ends_with("+") or k.ends_with("-"):
 				var key=k.left(-1)
 				var amount = cfg[key]+(1 if k.ends_with("+") else -1)
@@ -364,8 +363,11 @@ func _input(e):
 		elif screen not in ["home","result"]: activate("back")
 		return
 	if e is InputEventMouseButton and e.button_index!=MOUSE_BUTTON_LEFT:
-		if screen=="levels" and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-			world.scroll(85 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -85)
+		if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			var delta=85 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -85
+			if screen=="levels": world.scroll(delta)
+			elif screen=="rankings": ranks.scroll(self,-delta*e.factor)
+			elif screen=="detail": shop.scroll_text(self,-delta*e.factor)
 		return
 	if not (e is InputEventMouseButton or e is InputEventMouseMotion or e is InputEventScreenTouch or e is InputEventScreenDrag): return
 	if e.device==InputEvent.DEVICE_ID_EMULATION: return
@@ -373,7 +375,12 @@ func _input(e):
 	var p = to_local(e.position)
 	if screen=="levels" and pointer==-1 and action=="" and world.input(self,e,id,p): return
 	if e is InputEventMouseMotion or e is InputEventScreenDrag:
-		if screen=="shop" and id==pointer and shop.drag(self,p):
+		if id==pointer and screen=="rankings" and ranks.in_list(self,start_at.y):
+			ranks.drag(self,p)
+		elif id==pointer and screen=="detail" and shop.in_text(self,start_at):
+			shop.scroll_text(self,start_at.y-p.y)
+			start_at=p
+		elif screen=="shop" and id==pointer and shop.drag(self,p):
 			pressed=""
 			queue_redraw()
 		elif id==pointer and aiming:
@@ -386,9 +393,11 @@ func _input(e):
 			music.play()
 		pointer=id
 		start_at=p
+		if screen=="rankings": ranks.start_offset=ranks.offset
 		if screen=="shop": shop.start_drag(self,p)
 		for item in controls:
 			if item.enabled and item.hit.has_point(p):
+				if screen=="shop" and shop.sliding(item.key): return
 				pressed=item.key
 				sound("tap")
 				queue_redraw()
@@ -458,6 +467,9 @@ func letters(txt,center,h,maxw,col=WHITE):
 	var start = center.x-advance*(txt.length()-0.18)*0.5
 	for i in txt.length():
 		var idx = FONT.find(txt[i])
+		if txt[i]==".":
+			var side=ceil(h*0.18)
+			draw_rect(Rect2(round(start+(i+0.4)*advance-side*0.5),round(center.y+0.5*h-side),side,side),col)
 		if txt[i]=="?":
 			for j in 7:
 				for u in 5:
@@ -505,12 +517,18 @@ func button_art(item,offset,col):
 				sprite("ball" if skin=="plain" else skin,Rect2(c-Vector2(21,21),Vector2(42,42)),shop.PALETTE[cfg.ball_color] if skin==cfg.ball else (col if available else ink))
 				if not available: sprite("lock",Rect2(r.end-Vector2(25,28),Vector2(18,21)))
 				return
-			if screen=="rankings" and item.key==ranks.scope: col=NEON
+			if screen=="rankings":
+				if item.key==ranks.scope: col=NEON
+				shop.frame(self,r,col,3,false)
+				letters(item.text,c,item.size,r.size.x-28,col)
+				return
 			if item.key.begins_with("hero"):
 				var i = int(item.key.right(1))
 				var icon=HEROES[i]
 				var size=images[icon].get_size()
-				size=(size*minf(118.0/size.x,154.0/size.y)).round()
+				c.y-=12
+				size=(size*minf(114.0/size.x,130.0/size.y)).round()
+				letters(shop.TITLES[i],Vector2(c.x,r.end.y-16),13,120,NEON if cfg.hero==i else col)
 				var dest=Rect2((c-size*0.5).round(),size)
 				if i in cfg.heroes:
 					if i==cfg.hero: border(r,4,NEON if col.a==1 else col)
@@ -579,7 +597,7 @@ func gameplay():
 func _draw():
 	if screen=="home":
 		var y=round(height*0.5)-299
-		sprite("logo",Rect2(31,y-61,382,122))
+		sprite("logo",Rect2(41,y-58,362,116))
 	elif screen in ["shop","detail","color"]: shop.paint(self)
 	elif screen=="game": gameplay()
 	elif screen=="levels": world.paint(self)

@@ -25,7 +25,7 @@ func load_art(g):
 	count = g.Board.STAGES.size()
 	var keys = ["tick","path_arrow","chest_open","chest_closed","chest_opening"]
 	for hero in g.HEROES:
-		if hero in ["cat","hollow"]: continue
+		if hero in ["cat","hollow","sylva"]: continue
 		for suffix in ["_idle","_move","_shadow"]: keys.append(hero+suffix)
 	for i in count: keys.append("island_%02d"%(i+1))
 	for k in keys: g.images[k]=load("res://art/"+k+".png")
@@ -141,7 +141,7 @@ func hero_pos(n):
 	return point(n)+Vector2(-61 if point(n).x<222 else 61,34)
 
 func character(g,id,feet,h,moving=false):
-	if g.HEROES[id] in ["cat","hollow"]:
+	if g.HEROES[id] in ["cat","hollow","sylva"]:
 		var icon=g.HEROES[id]
 		var size=g.images[icon].get_size()
 		var w=round(h*size.x/size.y)
@@ -314,5 +314,5 @@ func paint(g):
 			g.sprite(g.BALL_REWARDS[cleared],Rect2(159,mid-106,126,126))
 		else:
 			var id=g.REWARDS[cleared]
-			character(g,id,Vector2(222,mid+(28 if id<3 else 52)),194)
-			if id<3: g.letters(g.HEROES[id].to_upper(),Vector2(222,mid+56),27,300)
+			character(g,id,Vector2(222,mid+28),194)
+			g.letters(g.shop.TITLES[id],Vector2(222,mid+56),27,300)

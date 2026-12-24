@@ -20,7 +20,7 @@ static void enqueue(NSDictionary *payload) {
 }
 static NSDictionary *entry_data(GKLeaderboardEntry *entry) API_AVAILABLE(ios(14.0)) {
     if (!entry) return @{};
-    return @{@"rank":@(entry.rank), @"score":@(entry.score), @"alias":entry.player.alias ?: @""};
+    return @{@"rank":@(entry.rank).stringValue, @"score":@(entry.score).stringValue, @"alias":entry.player.alias ?: @""};
 }
 
 class BBVoidGameKit : public Object {
@@ -77,19 +77,25 @@ public:
     void fetch(String board, String owner, bool friends, int64_t request) {
         NSString *uid=native_text(owner), *key=native_text(board);
         if (!uid.length || ![uid isEqualToString:current_player()]) return;
-        NSDictionary *failure=@{@"owner":uid, @"request":@(request), @"ok":@NO};
+        NSString *tab = friends ? @"friends" : @"global";
+        void (^fail)(NSError *) = ^(NSError *error) {
+            if (![uid isEqualToString:current_player()]) return;
+            BOOL network = [error.domain isEqualToString:NSURLErrorDomain] ||
+                ([error.domain isEqualToString:GKErrorDomain] && error.code == GKErrorCommunicationsFailure);
+            enqueue(@{@"owner":uid, @"request":@(request), @"scope":tab, @"ok":@NO, @"network":@(network)});
+        };
         [GKLeaderboard loadLeaderboardsWithIDs:@[key] completionHandler:^(NSArray<GKLeaderboard *> *boards,NSError *err) {
             if (err || !boards.count || ![uid isEqualToString:current_player()]) {
-                enqueue(failure);
+                fail(err);
                 return;
             }
             GKLeaderboardPlayerScope scope = friends ? GKLeaderboardPlayerScopeFriendsOnly : GKLeaderboardPlayerScopeGlobal;
             [boards.firstObject loadEntriesForPlayerScope:scope timeScope:GKLeaderboardTimeScopeAllTime
-                range:NSMakeRange(1,7) completionHandler:^(GKLeaderboardEntry *mine,NSArray<GKLeaderboardEntry *> *entries,NSInteger total,NSError *error) {
-                    if (error || ![uid isEqualToString:current_player()]) { enqueue(failure); return; }
+                range:NSMakeRange(1,100) completionHandler:^(GKLeaderboardEntry *mine,NSArray<GKLeaderboardEntry *> *entries,NSInteger total,NSError *error) {
+                    if (error || ![uid isEqualToString:current_player()]) { fail(error); return; }
                     NSMutableArray *rows = [NSMutableArray array];
                     for (GKLeaderboardEntry *entry in entries) [rows addObject:entry_data(entry)];
-                    enqueue(@{@"owner":uid, @"request":@(request), @"ok":@YES, @"rows":rows, @"mine":entry_data(mine)});
+                    enqueue(@{@"owner":uid, @"request":@(request), @"scope":tab, @"ok":@YES, @"rows":rows, @"mine":(mine && [uid isEqualToString:mine.player.gamePlayerID]) ? entry_data(mine) : @{}});
                 }];
         }];
     }

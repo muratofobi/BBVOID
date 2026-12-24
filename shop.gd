@@ -13,10 +13,24 @@ const PACKS = [
 	{title="VOID BUNDLE",art="void_bundle",body=["100 REMAINS COINS","AND MAGIC CAT"]},
 	{title="COLOR BUNDLE",art="colors",cost=BUNDLE_COST,currency="remains",body=["UNLOCK EVERY COLOR FOR","ALL BALLS YOU OWN NOW","EXCLUDES FUTURE BALLS"]}
 ]
-const CHARACTERS = [
-	{title="HOLLOW",art="hollow",hero=5,cost=1600,currency="coin",body=["A QUIET TRAVELER IN A","TORN WHITE CLOAK","TINY PIECES OF THE VOID","TRAIL BEHIND EACH STEP"]},
-	{title="MAGIC CAT",art="cat",hero=6,cost=2000,currency="coin",body=["A MAGICIAN WITH A CARD","UP ONE SLEEVE AND A","TRICK IN EVERY PAW"]}
+const TITLES = ["E.C.H.O.","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA"]
+const STORIES = [
+	"Built to collect signals from distant worlds, E.C.H.O. still follows a message whose source disappeared long ago. Somewhere in the silence of the void, the robot hopes to hear its creator’s voice again…",
+	"Drawn to even the faintest light, Luma wandered into the void and lost the way home. The little moth now hopes that one of the scattered sparks will lead back to its family…",
+	"Relay was carrying one final letter when the path between worlds vanished. The Courier still searches the endless void for the recipient of that last letter…",
+	"Once a fearless explorer of the ocean’s deepest reaches, the Diver has now taken it upon himself to explore the silent depths of the void. Even as his lantern barely lights the way, he knows how to uncover fragments of forgotten worlds.",
+	"The Knight wears the remains of armor from a kingdom that disappeared into the void. The Knight is forever sworn to remain loyal to the kingdom and find its people again.",
+	"A wanderer with no memory of where he came from, Hollow follows the faint lights scattered across the void. With every step, he ventures into the darkness that leads to his hidden past…",
+	"Magic Cat travels through the void with a deck of mysterious cards and a trick for every situation. No one knows what is written on the next card, including the cat.",
+	"Sylva carries a bow carved from the last tree of a forgotten forest. She follows a trail of drifting leaves, hoping it will lead her home."
 ]
+const CHARACTERS = [
+	{title=TITLES[5],art="hollow",hero=5,cost=1600,currency="coin"},
+	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
+	{title=TITLES[7],art="sylva",hero=7}
+]
+const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
+const PAGE_WIDTH = 400
 const SIZES = [Vector2(126,126),Vector2(144,210),Vector2(92,92)]
 const STRIDES = [132,158,98]
 const TOPS = [139,298,545]
@@ -30,7 +44,11 @@ var dialog = ""
 var message = ""
 var drag_row = -1
 var moved = false
-var offset = 0
+var positions = [0.0,0.0,0.0]
+var drag_start = 0.0
+var from_skin = false
+var text_lines = []
+var text_offset = 0.0
 var flash = 0.0
 var corner = 0
 var today = ""
@@ -49,6 +67,60 @@ func open(g):
 	today=Time.get_date_string_from_system(false)
 	g.show_screen("shop")
 
+func profile(g,id):
+	product={title=TITLES[id],art=g.HEROES[id],hero=id}
+	dialog=""
+	show_detail(g,true)
+
+func show_detail(g,skin):
+	from_skin=skin
+	text_offset=0
+	text_lines.clear()
+	if product.has("hero"):
+		var line=""
+		for word in STORIES[product.hero].split(" "):
+			if line.length()+1+word.length()>28:
+				text_lines.append(line)
+				line=""
+			line+=("" if line=="" else " ")+word
+		text_lines.append(line)
+	g.show_screen("detail")
+
+func text_box(g):
+	var y=round(g.height*0.564)
+	return Rect2(32,y,380,g.height-y-139)
+
+func in_text(g,point):
+	return dialog=="" and product.has("hero") and text_box(g).has_point(point)
+
+func text_limit(g):
+	return maxf(0,text_lines.size()*22-text_box(g).size.y+36)
+
+func scroll_text(g,delta):
+	if dialog!="" or not product.has("hero"): return
+	text_offset=clampf(text_offset+delta,0,text_limit(g))
+	g.queue_redraw()
+
+func story(g,box):
+	var limit=text_limit(g)
+	text_offset=minf(text_offset,limit)
+	var y=round(box.get_center().y-text_lines.size()*11+limit/2-text_offset)
+	for line in text_lines:
+		var x=222-line.length()*6
+		if y+18>box.position.y+16 and y<box.end.y-16:
+			for ch in line:
+				var idx=GLYPHS.find(ch)
+				if idx>=0:
+					g.draw_texture_rect_region(g.images.story_text,Rect2(x,y,10,18),Rect2(idx*6,0,5,9))
+				x+=12
+		y+=22
+	if limit>0:
+		for edge in [box.position.y,box.end.y-16]:
+			g.draw_rect(Rect2(50,edge,344,16),Color.BLACK)
+		var bar=box.size.y-42
+		var thumb=round(bar*bar/(bar+limit))
+		g.draw_rect(Rect2(box.end.x-13,box.position.y+21+round((bar-thumb)*text_offset/limit),3,thumb),g.NEON)
+
 func open_color(g,skin):
 	pattern=skin
 	preview=g.cfg.ball_color if skin==g.cfg.ball else 6
@@ -66,8 +138,9 @@ func missing(cfg):
 	return result
 
 func status(cfg,p):
+	if p.has("hero") and p.hero in cfg.heroes: return "OWNED"
 	if not p.has("cost"): return "COMING SOON"
-	if p.has("hero"): return "OWNED" if p.hero in cfg.heroes else ""
+	if p.has("hero"): return ""
 	if p.has("skin"):
 		if p.skin not in cfg.balls: return "LOCKED"
 		return "OWNED" if available(cfg,p.skin,p.tint) else ""
@@ -82,7 +155,7 @@ func popup(g,title,body):
 
 func buy(g,confirmed=false):
 	var p=product
-	if g.screen!="detail" or dialog!=("ARE YOU SURE?" if confirmed else ""): return
+	if from_skin or g.screen!="detail" or dialog!=("ARE YOU SURE?" if confirmed else ""): return
 	if status(g.cfg,p)!="":
 		if confirmed: popup(g,"","")
 		return
@@ -138,8 +211,15 @@ func activate(g,k):
 		elif k in ["back","ok","cancel"]: popup(g,"","")
 		return
 	if k=="back":
+		if g.screen=="detail" and from_skin:
+			g.show_screen("character")
+			return
 		if g.screen=="detail": today=Time.get_date_string_from_system(false)
 		g.show_screen({"color":"ball","detail":"shop","shop":"home"}[g.screen])
+	elif k=="wear" and from_skin and product.hero in g.cfg.heroes:
+		g.cfg.hero=product.hero
+		g.save()
+		g.show_screen("character")
 	elif k=="buy": buy(g)
 	elif k=="daily": daily(g)
 	elif k=="ad": watch(g)
@@ -158,7 +238,7 @@ func activate(g,k):
 			g.hint_time=2.0
 	elif k.begins_with("card"):
 		product=entry(int(k[4]),int(k[5]))
-		g.show_screen("detail")
+		show_detail(g,false)
 	elif k.begins_with("arrow"):
 		turn(g,int(k[5]),1 if k.ends_with("R") else -1)
 	g.layout()
@@ -168,43 +248,68 @@ func top(g,n):
 	return TOPS[n]+round((g.height-795)*(n+1)/4.0)
 
 func page_count(n):
-	# Full rows rotate a single card. Longer rows advance a page at a time.
-	return rows[n].size() if n<2 else ceili(rows[n].size()/4.0)
+	return ceili(float(rows[n].size())/VISIBLE[n])
 
-func count(n):
-	return VISIBLE[n] if n<2 else mini(4,rows[n].size()-pages[n]*4)
+func count(n,page=-1):
+	if page<0: page=pages[n]
+	return mini(VISIBLE[n],rows[n].size()-page*VISIBLE[n])
 
 func entry(n,i):
-	var index=(pages[n]+i)%rows[n].size() if n<2 else pages[n]*4+i
-	return rows[n][index]
+	return rows[n][pages[n]*VISIBLE[n]+i]
+
+func center(n,page,i):
+	return 222+(i-(count(n,page)-1)*0.5)*STRIDES[n]
+
+func sliding(key):
+	if not key.begins_with("card"): return false
+	var n=int(key[4])
+	return positions[n]!=pages[n]*PAGE_WIDTH
 
 func turn(g,n,step):
-	pages[n]=posmod(pages[n]+step,page_count(n))
+	pages[n]=clampi(pages[n]+step,0,page_count(n)-1)
 	g.layout()
 	g.queue_redraw()
 
-func start_drag(g,p):
+func cancel_drag():
 	drag_row=-1
 	moved=false
-	offset=0
-	if dialog!="": return
+
+func start_drag(g,p):
+	cancel_drag()
+	if dialog!="" or p.x<0 or p.x>444: return
 	for n in 3:
-		if p.y>=top(g,n) and p.y<=top(g,n)+SIZES[n].y: drag_row=n
+		if p.y>=top(g,n) and p.y<=top(g,n)+SIZES[n].y:
+			drag_row=n
+			drag_start=positions[n]
+			return
 
 func drag(g,p):
 	if drag_row<0: return false
-	if p.distance_to(g.start_at)>10: moved=true
-	if moved: offset=clampi(roundi((p.x-g.start_at.x)*0.5),-24,24)
+	if p.distance_to(g.start_at)>8: moved=true
+	if moved:
+		var last=(page_count(drag_row)-1)*PAGE_WIDTH
+		positions[drag_row]=clampf(drag_start+g.start_at.x-p.x,0,last)
 	return moved
 
 func end_drag(g,p):
-	if not drag(g,p): return false
-	var d=p-g.start_at
-	if abs(d.x)>26 and abs(d.x)>abs(d.y): turn(g,drag_row,-signi(int(d.x)))
-	drag_row=-1
+	var n=drag_row
+	var used=drag(g,p)
+	cancel_drag()
+	if not used: return false
+	var dx=g.start_at.x-p.x
+	var target=roundi(positions[n]/PAGE_WIDTH)
+	if abs(dx)>52 and abs(dx)>abs(g.start_at.y-p.y) and target==pages[n]:
+		target+=signi(roundi(dx))
+	turn(g,n,target-pages[n])
 	return true
 
 func tick(g,dt):
+	for n in 3:
+		var goal=pages[n]*PAGE_WIDTH
+		if drag_row==n or positions[n]==goal: continue
+		positions[n]=lerpf(positions[n],goal,1-exp(-24*dt))
+		if abs(positions[n]-goal)<0.5: positions[n]=float(goal)
+		g.queue_redraw()
 	var prev=flash
 	flash+=dt
 	if flash>=4.6:
@@ -230,16 +335,27 @@ func layout(g):
 			for n in 3:
 				var size=SIZES[n]
 				for i in count(n):
-					var x=222+(i-(count(n)-1)*0.5)*STRIDES[n]
+					var x=center(n,pages[n],i)
 					g.add("card%d%d"%[n,i],x-size.x/2,top(g,n),size.x,size.y)
 				for side in ["L","R"]:
+					if side=="L" and pages[n]==0: continue
+					if side=="R" and pages[n]+1>=page_count(n): continue
 					g.add("arrow"+str(n)+side,0 if side=="L" else 420,top(g,n)+size.y/2-26,24,52)
 					g.controls.back().hit=g.controls.back().rect
 			g.add("daily",12,g.height-115,204,68,"",20,today>g.cfg.daily)
 			g.add("ad",228,g.height-115,204,68)
 		"detail":
 			g.add("back",375,25,42,42)
-			g.add("buy",34,g.height-111,376,78,"",30,status(g.cfg,product)=="")
+			if from_skin:
+				var id=product.hero
+				var caption="EQUIP" if id!=g.cfg.hero else "EQUIPPED"
+				if id not in g.cfg.heroes:
+					caption="COMING SOON" if id==7 else "AVAILABLE IN SHOP"
+					if id in g.REWARDS.values():
+						caption="UNLOCK AT LEVEL "+str(g.REWARDS.find_key(id))
+				g.add("wear",34,g.height-111,376,78,caption,24,id in g.cfg.heroes)
+			else:
+				g.add("buy",34,g.height-111,376,78,"",30,status(g.cfg,product)=="")
 		"color":
 			g.add("back",13,33,123,41)
 			for i in 7:
@@ -300,11 +416,9 @@ func price(g,p,r,col,large=false):
 func button(g,item,r,col):
 	var k=item.key
 	var card=k.begins_with("card")
-	if card and g.pointer!=-1 and drag_row==int(k[4]): r.position.x+=offset
+	if card and sliding(k) and not item.has("page"): return
 	var c=r.get_center()
 	if k.begins_with("arrow"):
-		if col.a==1 and g.pointer!=-1 and drag_row==int(k[5]):
-			g.draw_rect(Rect2(r.position.x,top(g,drag_row),24,SIZES[drag_row].y),Color.BLACK)
 		triangle(g,c,1 if k.ends_with("R") else -1,col)
 		return
 	frame(g,r,col,3,not card or r.size.x>100)
@@ -312,7 +426,7 @@ func button(g,item,r,col):
 	if card:
 		var n=int(k[4])
 		var i=int(k[5])
-		var p=entry(n,i)
+		var p=rows[n][item.get("page",pages[n])*VISIBLE[n]+i]
 		var y=r.position.y
 		if n<2: g.letters(p.title,Vector2(c.x,y+(14 if n==0 else 18)),10 if n==0 else 16,r.size.x-16,col)
 		var art_y=[23,32,9][n]
@@ -351,6 +465,21 @@ func button(g,item,r,col):
 		g.letters("+"+str(AD_REMAINS),c+Vector2(32,13),15,38,col)
 	else: g.letters(item.text,c,item.size,r.size.x-20,col if item.enabled else Color("656565"))
 
+# While moving, draw the visible pair of pages. Resting controls are
+# inactive until the page and its hit targets coincide again.
+func moving_row(g,n):
+	var left=floori(positions[n]/PAGE_WIDTH)
+	var y=top(g,n)
+	for page in range(left,mini(left+2,page_count(n))):
+		for i in count(n,page):
+			var x=center(n,page,i)+round(page*PAGE_WIDTH-positions[n])
+			var size=SIZES[n]
+			if x+size.x/2<=22 or x-size.x/2>=422: continue
+			var rect=Rect2(x-size.x/2,y,size.x,size.y)
+			button(g,{key="card%d%d"%[n,i],page=page},rect,WHITE)
+	for x in [-PAGE_WIDTH,422]:
+		g.draw_rect(Rect2(x,y,PAGE_WIDTH+22,SIZES[n].y),Color.BLACK)
+
 func paint(g):
 	var mid=round(g.height/2)
 	if dialog!="":
@@ -372,7 +501,9 @@ func paint(g):
 			balance(g,"coin",91)
 			balance(g,"remains",116)
 			for n in 3:
+				if positions[n]!=pages[n]*PAGE_WIDTH: moving_row(g,n)
 				var total=page_count(n)
+				if total<=1: continue
 				for i in total:
 					var box=Rect2(217+(i-(total-1)*0.5)*18,top(g,n)+SIZES[n].y+10,10,10)
 					if pages[n]==i: g.draw_rect(box,WHITE)
@@ -405,7 +536,11 @@ func detail(g):
 	g.draw_rect(Rect2(31,81,382,3),WHITE)
 	var y=round(g.height*0.564)
 	art(g,product.art,Vector2(222,round((y+84)/2)),332,y-126,PALETTE[product.get("tint",6)])
-	var box=Rect2(32,y,380,g.height-y-139)
+	var box=text_box(g)
+	if product.has("hero"):
+		story(g,box)
+		frame(g,box)
+		return
 	frame(g,box)
 	var lines=product.body
 	if status(g.cfg,product)=="LOCKED":
