@@ -51,6 +51,7 @@ var text_lines = []
 var text_offset = 0.0
 var flash = 0.0
 var corner = 0
+var mystery_clock = 0.0
 var today = ""
 var ad_id = 0
 var active_ad = 0
@@ -72,11 +73,14 @@ func profile(g,id):
 	dialog=""
 	show_detail(g,true)
 
+func hidden_story(g):
+	return from_skin and product.has("hero") and product.hero in g.REWARDS.values() and product.hero not in g.cfg.heroes
+
 func show_detail(g,skin):
 	from_skin=skin
 	text_offset=0
 	text_lines.clear()
-	if product.has("hero"):
+	if product.has("hero") and not hidden_story(g):
 		var line=""
 		for word in STORIES[product.hero].split(" "):
 			if line.length()+1+word.length()>28:
@@ -91,7 +95,7 @@ func text_box(g):
 	return Rect2(32,y,380,g.height-y-139)
 
 func in_text(g,point):
-	return dialog=="" and product.has("hero") and text_box(g).has_point(point)
+	return dialog=="" and product.has("hero") and not hidden_story(g) and text_box(g).has_point(point)
 
 func text_limit(g):
 	return maxf(0,text_lines.size()*22-text_box(g).size.y+36)
@@ -304,6 +308,11 @@ func end_drag(g,p):
 	return true
 
 func tick(g,dt):
+	if g.screen=="detail":
+		if hidden_story(g):
+			mystery_clock+=dt
+			g.queue_redraw()
+		return
 	for n in 3:
 		var goal=pages[n]*PAGE_WIDTH
 		if drag_row==n or positions[n]==goal: continue
@@ -319,7 +328,7 @@ func tick(g,dt):
 		if day!=today:
 			today=day
 			g.layout()
-	if flash<0.1 or prev<0.1: g.queue_redraw()
+	if flash<0.22 or prev<0.22: g.queue_redraw()
 
 func layout(g):
 	var mid=round(g.height/2)
@@ -435,9 +444,10 @@ func button(g,item,r,col):
 		var bar=Rect2(r.position.x+8,r.end.y-(35 if n==1 else 28),r.size.x-16,27 if n==1 else 21)
 		frame(g,bar,col,2,false)
 		price(g,p,bar,col)
-		if flash>0 and flash<0.09 and [0,3,5][n]+i==corner:
+		if flash>0 and flash<0.22 and [0,3,5][n]+i==corner:
 			g.draw_rect(Rect2(r.end.x-16,y,10,3),g.NEON)
 			g.draw_rect(Rect2(r.end.x-5,y+4,8,2),g.PINK)
+			g.draw_rect(Rect2(r.end.x-24,y+8,8,2),g.NEON)
 	elif k.begins_with("shade"):
 		var i=int(k.right(1))
 		art(g,"ball" if pattern=="plain" else pattern,c,68,68,PALETTE[i])
@@ -532,6 +542,9 @@ func paint(g):
 
 func detail(g):
 	frame(g,Rect2(13,12,418,g.height-24),WHITE,4)
+	if hidden_story(g):
+		mystery_detail(g)
+		return
 	g.letters(product.title,Vector2(201,47),26,320)
 	g.draw_rect(Rect2(31,81,382,3),WHITE)
 	var y=round(g.height*0.564)
@@ -547,3 +560,27 @@ func detail(g):
 		lines=["CLEAR STORY LEVEL %d"%g.BALL_REWARDS.find_key(product.skin),"TO DISCOVER THIS BALL","THEN BUY THIS COLOR"]
 	for i in lines.size():
 		g.letters(lines[i],box.get_center()+Vector2(0,(i-(lines.size()-1)*0.5)*28),18,342)
+
+func mystery_detail(g):
+	g.letters(product.title,Vector2(201,47),26,320)
+	g.draw_rect(Rect2(31,81,382,3),WHITE)
+	var key=product.art+"_shadow"
+	var texture=g.images[key]
+	var size=texture.get_size()
+	var y=round(g.height*0.564)
+	var scale_factor=minf(260.0/size.x,(y-150)/size.y)
+	var dest_size=(size*scale_factor).round()
+	var origin=Vector2(222-dest_size.x/2,round((y+84)/2)-dest_size.y/2)
+	for slice in range(0,int(size.y),3):
+		var height=mini(3,int(size.y)-slice)
+		var noise=sin(product.hero*14.1+slice*91.7+floor(mystery_clock*8)*12.6)
+		if noise < -0.5: continue
+		var dx=round(noise*20)
+		g.draw_texture_rect_region(texture,Rect2(origin+Vector2(dx,slice*scale_factor),Vector2(dest_size.x,height*scale_factor)),Rect2(0,slice,size.x,height),Color("555555"))
+	g.sprite("lock",Rect2(202,round((y+84)/2)-20,40,40))
+	var box=text_box(g)
+	frame(g,box)
+	var symbols=["?? / ? ? / ??", "??? / ?? / ?", "? / ???? / ??", "?? / ? / ???"]
+	for i in 4:
+		var shift=round(sin(i*19+floor(mystery_clock*8)*12)*12)
+		g.letters(symbols[(i+int(mystery_clock*4))%symbols.size()],box.get_center()+Vector2(shift,(i-1.5)*25),18,320,Color("777777"))

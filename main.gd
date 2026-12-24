@@ -426,7 +426,7 @@ func _input(e):
 
 func _process(dt):
 	ranks.tick(self,dt)
-	if screen=="shop": shop.tick(self,dt)
+	if screen in ["shop","detail"]: shop.tick(self,dt)
 	if action!="":
 		wait-=dt
 		if wait<=0:
