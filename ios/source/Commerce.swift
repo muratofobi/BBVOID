@@ -1,0 +1,164 @@
+import UIKit
+import StoreKit
+import GoogleMobileAds
+import UserMessagingPlatform
+
+public typealias StoreReply = @convention(c) (UnsafePointer<CChar>) -> Void
+
+@_cdecl("bbvoid_store_command")
+public func command(_ input: UnsafePointer<CChar>, _ reply: @escaping StoreReply) {
+    let action = String(cString: input)
+    Task { @MainActor in
+        let store = Commerce.shared
+        store.reply = reply
+        switch action {
+        case "ad": store.showAd()
+        case "privacy": await store.privacy()
+        case "start": store.consent()
+        default: break
+        }
+        if #available(iOS 15.0, *) {
+            await Purchases.shared.handle(action)
+        } else if action == "catalog" || action == "restore" {
+            store.emit("unsupported")
+        }
+    }
+}
+
+@MainActor
+final class Commerce: NSObject, FullScreenContentDelegate {
+    static let shared = Commerce()
+    var reply: StoreReply?
+    private var ad: RewardedAd?
+    private var earned = false
+    private var loading = false
+    private var started = false
+    private var presenter: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive }?.windows.first { $0.isKeyWindow }?.rootViewController
+    }
+    func emit(_ event: String, _ fields: [String: String] = [:]) {
+        var data = fields
+        data["event"] = event
+        guard let bytes = try? JSONSerialization.data(withJSONObject: data),
+              let json = String(data: bytes, encoding: .utf8), let callback = reply else { return }
+        json.withCString { callback($0) }
+    }
+    func consent() {
+        ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { error in
+            Task { @MainActor in
+                if error == nil {
+                    try? await ConsentForm.loadAndPresentIfRequired(from: self.presenter)
+                }
+                self.configure()
+            }
+        }
+    }
+    func privacy() async {
+        guard ad == nil else { return }
+        do { try await ConsentForm.presentPrivacyOptionsForm(from: presenter) }
+        catch { emit("privacyFailed") }
+        configure()
+    }
+    private func configure() {
+        emit("privacy", ["required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required ? "1" : "0"])
+        guard ConsentInformation.shared.canRequestAds, !started else { return }
+        started = true
+        MobileAds.shared.start(completionHandler: nil)
+    }
+    func showAd() {
+        guard !loading, ad == nil else { return }
+        guard started, ConsentInformation.shared.canRequestAds else {
+            emit("noAd")
+            if !started { consent() }
+            return
+        }
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                // Google's iOS rewarded demo unit. Never use live ads in this workflow.
+                let loaded = try await RewardedAd.load(with: "ca-app-pub-3940256099942544/1712485313", request: Request())
+                guard let vc = presenter, vc.presentedViewController == nil,
+                      ConsentInformation.shared.canRequestAds else { emit("noAd"); return }
+                ad = loaded
+                earned = false
+                loaded.fullScreenContentDelegate = self
+                loaded.present(from: vc) { [weak self] in self?.earned = true }
+            } catch { emit("noAd") }
+        }
+    }
+    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        guard self.ad != nil else { return }
+        self.ad = nil
+        emit(earned ? "reward" : "noAd")
+    }
+    func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        self.ad = nil
+        emit("noAd")
+    }
+}
+
+@available(iOS 15.0, *)
+@MainActor
+final class Purchases {
+    static let shared = Purchases()
+    private let ids = ["starter", "void", "sylva"].map { "com.mcosoft.bbvoid." + $0 }
+    private var products = [String: Product]()
+    private var waiting = [String: StoreKit.Transaction]()
+    private var listener: Task<Void, Never>?
+    private var busy = false
+    private var store: Commerce { Commerce.shared }
+
+    private func deliver(_ result: VerificationResult<StoreKit.Transaction>, restore: Bool) {
+        guard case .verified(let tx) = result, ids.contains(tx.productID),
+              tx.productType == .nonConsumable, tx.revocationDate == nil else { return }
+        let key = String(tx.id)
+        if !restore { waiting[key] = tx }
+        store.emit(restore ? "owned" : "grant", ["id": tx.productID, "transaction": key])
+    }
+    private func syncEntitlements() async {
+        for await item in StoreKit.Transaction.unfinished { deliver(item, restore: false) }
+        for await item in StoreKit.Transaction.currentEntitlements { deliver(item, restore: true) }
+    }
+    func handle(_ action: String) async {
+        if action == "start" {
+            guard listener == nil else { return }
+            listener = Task {
+                for await update in StoreKit.Transaction.updates { deliver(update, restore: false) }
+            }
+            await syncEntitlements()
+        } else if action == "catalog" {
+            do {
+                let list = try await Product.products(for: ids)
+                products = Dictionary(uniqueKeysWithValues: list.filter { $0.type == .nonConsumable }.map { ($0.id, $0) })
+                store.emit("prices", products.mapValues { $0.displayPrice })
+            } catch { store.emit("prices") }
+        } else if action.hasPrefix("finish:") {
+            if let tx = waiting.removeValue(forKey: String(action.dropFirst(7))) { await tx.finish() }
+        } else if action == "restore" || ids.contains(action) {
+            guard !busy else { return }
+            busy = true
+            defer { busy = false }
+            do {
+                if action == "restore" {
+                    try await AppStore.sync()
+                    await syncEntitlements()
+                    store.emit("restored")
+                    return
+                }
+                guard let product = products[action] else { store.emit("failed"); return }
+                switch try await product.purchase() {
+                case .success(let result):
+                    guard case .verified(let tx) = result, tx.productID == action,
+                          tx.revocationDate == nil else { store.emit("failed"); return }
+                    deliver(result, restore: false)
+                    store.emit("done")
+                case .pending: store.emit("pending")
+                case .userCancelled: store.emit("cancelled")
+                @unknown default: store.emit("failed")
+                }
+            } catch { store.emit("failed") }
+        }
+    }
+}

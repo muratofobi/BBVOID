@@ -15,6 +15,7 @@ const BACK_BOUNDS = [Vector2i(29,100),Vector2i(26,101),Vector2i(28,95),Vector2i(
 const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
+var commerce = preload("res://commerce.gd").new()
 var shop = preload("res://shop.gd").new()
 var settled = true
 var earned = 0
@@ -27,7 +28,7 @@ const TEXT = {
 	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"STORY MODE",
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -65,6 +66,7 @@ func _ready():
 		images[pattern]=load("res://art/ball_"+pattern+".png")
 	world.load_art(self)
 	ranks.start(self)
+	commerce.start(self)
 	for key in ["unlock","walk","chest","reward","resolve","music","fire","hit","tap","bonus","break","win","loss"]:
 		var player = music if key=="music" else AudioStreamPlayer.new()
 		add_child(player)
@@ -117,7 +119,9 @@ func read_save():
 func save():
 	for k in cfg:
 		save_data.set_value("local",k,cfg[k])
-	if save_data.save(save_path)!=OK: push_error("Unable to save progress")
+	var ok = save_data.save(save_path)==OK
+	if not ok: push_error("Unable to save progress")
+	return ok
 
 func complete(level):
 	if level in cfg.completed: return
@@ -433,6 +437,7 @@ func _input(e):
 
 func _process(dt):
 	ranks.tick(self,dt)
+	commerce.tick(self)
 	if screen in ["shop","detail"]: shop.tick(self,dt)
 	if action!="":
 		wait-=dt

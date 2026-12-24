@@ -9,8 +9,8 @@ const DAILY_COIN = 50
 const DAILY_REMAINS = 2
 const AD_REMAINS = 3
 const PACKS = [
-	{title="STARTER BUNDLE",art="starter",body=["5000 COINS AND HOLLOW","THE WHITE CLOAKED TRAVELER"]},
-	{title="VOID BUNDLE",art="void_bundle",body=["100 REMAINS COINS","AND MAGIC CAT"]},
+	{title="STARTER BUNDLE",art="starter",sku="com.mcosoft.bbvoid.starter",body=["5000 COINS AND HOLLOW","THE WHITE CLOAKED TRAVELER"]},
+	{title="VOID BUNDLE",art="void_bundle",sku="com.mcosoft.bbvoid.void",body=["100 REMAINS COINS","AND MAGIC CAT"]},
 	{title="COLOR BUNDLE",art="colors",cost=BUNDLE_COST,currency="remains",body=["UNLOCK EVERY COLOR FOR","ALL BALLS YOU OWN NOW","EXCLUDES FUTURE BALLS"]}
 ]
 const TITLES = ["E.C.H.O.","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA"]
@@ -27,7 +27,7 @@ const STORIES = [
 const CHARACTERS = [
 	{title=TITLES[5],art="hollow",hero=5,cost=1600,currency="coin"},
 	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
-	{title=TITLES[7],art="sylva",hero=7}
+	{title=TITLES[7],art="sylva",hero=7,sku="com.mcosoft.bbvoid.sylva"}
 ]
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
 const PAGE_WIDTH = 400
@@ -40,6 +40,7 @@ var pages = [0,0,0]
 var product = {}
 var pattern = "plain"
 var preview = 6
+var commerce
 var dialog = ""
 var message = ""
 var drag_row = -1
@@ -57,6 +58,8 @@ var active_ad = 0
 var rewarded_provider: Callable
 
 func open(g):
+	commerce=g.commerce
+	commerce.catalog()
 	if rows[2].is_empty():
 		for skin in g.skins:
 			for i in 6:
@@ -142,6 +145,12 @@ func missing(cfg):
 
 func status(cfg,p):
 	if p.has("hero") and p.hero in cfg.heroes: return "OWNED"
+	if p.has("sku"):
+		if p.sku in cfg.paid: return "OWNED"
+		if not commerce or not commerce.native: return "COMING SOON"
+		if commerce.busy: return "WAIT"
+		if commerce.prices.has(p.sku): return ""
+		return "LOADING" if commerce.loading else "UNAVAILABLE"
 	if not p.has("cost"): return "COMING SOON"
 	if p.has("hero"): return ""
 	if p.has("skin"):
@@ -161,6 +170,9 @@ func buy(g,confirmed=false):
 	if from_skin or g.screen!="detail" or dialog!=("ARE YOU SURE?" if confirmed else ""): return
 	if status(g.cfg,p)!="":
 		if confirmed: popup(g,"","")
+		return
+	if p.has("sku"):
+		g.commerce.request(g,p.sku)
 		return
 	var balance=g.cfg[p.currency]
 	var amount=str(p.cost)+(" COINS" if p.currency=="coin" else " REMAINS COINS")
@@ -226,6 +238,7 @@ func activate(g,k):
 	elif k=="buy": buy(g)
 	elif k=="daily": daily(g)
 	elif k=="ad": watch(g)
+	elif k in ["restore","privacy"]: g.commerce.request(g,k)
 	elif k=="apply" and available(g.cfg,pattern,preview):
 		g.cfg.ball=pattern
 		g.cfg.ball_color=preview
@@ -350,14 +363,17 @@ func layout(g):
 					g.add("arrow"+str(n)+side,0 if side=="L" else 420,top(g,n)+size.y/2-26,24,52)
 					g.controls.back().hit=g.controls.back().rect
 			g.add("daily",12,g.height-115,204,68,"",20,today>g.cfg.daily)
-			g.add("ad",228,g.height-115,204,68)
+			g.add("ad",228,g.height-115,204,68,"",20,not active_ad)
+			if g.commerce.native:
+				g.add("restore",167,82,105,42,"RESTORE",14,not g.commerce.busy)
+				if g.commerce.privacy: g.add("privacy",12,g.height-42,420,36,"AD PRIVACY",14)
 		"detail":
 			g.add("back",375,25,42,42)
 			if from_skin:
 				var id=product.hero
 				var caption="EQUIP" if id!=g.cfg.hero else "EQUIPPED"
 				if id not in g.cfg.heroes:
-					caption="COMING SOON" if id==7 else "AVAILABLE IN SHOP"
+					caption="COMING SOON" if id==7 and not g.commerce.native else "AVAILABLE IN SHOP"
 					if id in g.REWARDS.values():
 						caption="UNLOCK AT LEVEL "+str(g.REWARDS.find_key(id))
 				g.add("wear",34,g.height-111,376,78,caption,24,id in g.cfg.heroes)
@@ -406,6 +422,13 @@ func price(g,p,r,col,large=false):
 	var label=status(g.cfg,p)
 	if label!="":
 		g.letters(label,c,24 if large else 12,r.size.x-12,Color("a7a7a7") if label=="COMING SOON" else col)
+		return
+	if p.has("sku"):
+		var font=ThemeDB.fallback_font
+		var amount=("BUY  " if large else "")+commerce.prices[p.sku]
+		var size_px=28 if large else 15
+		while size_px>9 and font.get_string_size(amount,HORIZONTAL_ALIGNMENT_LEFT,-1,size_px).x>r.size.x-4: size_px-=1
+		g.draw_string(font,Vector2(r.position.x,c.y+size_px*0.34),amount,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,size_px,col)
 		return
 	var h=31 if large else (13 if r.size.x<120 else 16)
 	var size=round(h*1.35)
@@ -472,7 +495,7 @@ func button(g,item,r,col):
 		else: g.letters("CLAIMED",c+Vector2(28,0),18,117,col)
 	elif k=="ad":
 		triangle(g,c-Vector2(67,0),1,col)
-		g.letters("WATCH AD",c+Vector2(16,-10),18,141,col)
+		g.letters("LOADING" if active_ad else "WATCH AD",c+Vector2(16,-10),18,141,col)
 		g.sprite("remains",Rect2(c+Vector2(-7,2),Vector2(21,21)))
 		g.letters("+"+str(AD_REMAINS),c+Vector2(32,13),15,38,col)
 	else: g.letters(item.text,c,item.size,r.size.x-20,col if item.enabled else Color("656565"))

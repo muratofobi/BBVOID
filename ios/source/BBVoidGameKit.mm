@@ -4,6 +4,12 @@
 #include "core/object/class_db.h"
 
 // GameKit completions may arrive off the game thread. Only transfer JSON on poll.
+extern "C" void bbvoid_store_command(const char *, void (*)(const char *));
+static NSMutableArray<NSString *> *storeEvents;
+static void store_reply(const char *raw) {
+    NSString *json = [NSString stringWithUTF8String:raw];
+    @synchronized (storeEvents) { if (json) [storeEvents addObject:json]; }
+}
 static NSMutableArray<NSString *> *events;
 static NSString *current_player() {
     GKLocalPlayer *p = GKLocalPlayer.localPlayer;
@@ -27,6 +33,8 @@ class BBVoidGameKit : public Object {
     GDCLASS(BBVoidGameKit, Object);
 protected:
     static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("store_command","action"), &BBVoidGameKit::store_command);
+        ClassDB::bind_method(D_METHOD("store_poll"), &BBVoidGameKit::store_poll);
         ClassDB::bind_method(D_METHOD("authenticate"), &BBVoidGameKit::authenticate);
         ClassDB::bind_method(D_METHOD("player_id"), &BBVoidGameKit::player_id);
         ClassDB::bind_method(D_METHOD("poll"), &BBVoidGameKit::poll);
@@ -34,6 +42,15 @@ protected:
         ClassDB::bind_method(D_METHOD("fetch","board","owner","friends","request"), &BBVoidGameKit::fetch);
     }
 public:
+    void store_command(String action) { bbvoid_store_command(action.utf8().get_data(), store_reply); }
+    String store_poll() {
+        @synchronized (storeEvents) {
+            if (!storeEvents.count) return String();
+            NSString *item = storeEvents.firstObject;
+            [storeEvents removeObjectAtIndex:0];
+            return String::utf8(item.UTF8String);
+        }
+    }
     String player_id() const { return String::utf8(current_player().UTF8String); }
     String poll() {
         @synchronized (events) {
@@ -103,6 +120,7 @@ public:
 
 static BBVoidGameKit *bridge=nullptr;
 void bbvoid_gamekit_init() {
+    storeEvents = [NSMutableArray array];
     events = [NSMutableArray array];
     bridge = memnew(BBVoidGameKit);
     Engine::get_singleton()->add_singleton(Engine::Singleton("BBVoidGameKit",bridge));
@@ -112,5 +130,6 @@ void bbvoid_gamekit_deinit() {
     Engine::get_singleton()->remove_singleton("BBVoidGameKit");
     memdelete(bridge);
     bridge=nullptr;
+    storeEvents=nil;
     events=nil;
 }

@@ -63,16 +63,16 @@ entitlements/game_center=true
 plugins/BBVoidGameKit=true
 icons/icon_1024x1024="res://art/ios_icon.png"
 PRESET
-# Use the existing robot on opaque black for the internal test icon.
+# Scale the square pixel logo without smoothing or alpha.
 cat > "$work/icon.gd" <<'GDSCRIPT'
 extends SceneTree
 func _initialize():
     var image = Image.create(1024, 1024, false, Image.FORMAT_RGBA8)
     image.fill(Color.BLACK)
-    var robot = Image.load_from_file("res://art/robot.png")
-    robot.resize(470, 900, Image.INTERPOLATE_NEAREST)
-    robot.convert(Image.FORMAT_RGBA8)
-    image.blend_rect(robot, Rect2i(0, 0, 470, 900), Vector2i(277, 62))
+    var logo = Image.load_from_file("res://art/logo_square_main.png")
+    logo.resize(1024, 1024, Image.INTERPOLATE_NEAREST)
+    logo.convert(Image.FORMAT_RGBA8)
+    image.blend_rect(logo, Rect2i(0, 0, 1024, 1024), Vector2i.ZERO)
     image.convert(Image.FORMAT_RGB8)
     quit(image.save_png("res://art/ios_icon.png"))
 GDSCRIPT
@@ -81,5 +81,11 @@ GDSCRIPT
 "$godot" --headless --export-release iOS "$work/ios/BBVOID.ipa"
 grep -q BBVoidGameKit "$work/ios/BBVOID.xcodeproj/project.pbxproj"
 grep -q com.apple.developer.game-center "$work/ios/BBVOID/BBVOID.entitlements"
+cp ios/source/Commerce.swift "$work/ios/Commerce.swift"
+if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
+    gem install --user-install xcodeproj -v 1.27.0 --no-document
+fi
+ruby ios/source/commerce.rb "$work/ios"
+/usr/libexec/PlistBuddy -c "Add :GADApplicationIdentifier string ca-app-pub-3940256099942544~1458002511" "$work/ios/BBVOID/BBVOID-Info.plist"
 mkdir -p "$CM_BUILD_DIR/build"
 mv "$work/ios" "$CM_BUILD_DIR/build/ios"
