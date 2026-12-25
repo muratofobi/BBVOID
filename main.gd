@@ -753,8 +753,8 @@ func _draw():
 		if not board.stage:
 			digits("%06d"%board.score,Vector2(222,mid-274),48,32,6)
 			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-123),19,385)
-		if board.result=="loss":
-			letters(ad_message if ad_message!="" else "CLEAR BOTTOM ROW",Vector2(222,mid-90),14,380,NEON)
+		if board.result=="loss" and ad_message!="":
+			letters(ad_message,Vector2(222,mid-90),14,380,NEON)
 		if not board.stage or board.result=="win":
 			sprite("coin",Rect2(197,mid-226,50,50))
 			digits(earned,Vector2(222,mid-145),32,22,4)
