@@ -63,14 +63,14 @@ entitlements/game_center=true
 plugins/BBVoidGameKit=true
 icons/icon_1024x1024="res://art/ios_icon.png"
 PRESET
-# Scale the square pixel logo without smoothing or alpha.
+# Preserve the smooth ring edge and export an opaque App Store icon.
 cat > "$work/icon.gd" <<'GDSCRIPT'
 extends SceneTree
 func _initialize():
     var image = Image.create(1024, 1024, false, Image.FORMAT_RGBA8)
     image.fill(Color.BLACK)
     var logo = Image.load_from_file("res://art/logo_square_main.png")
-    logo.resize(1024, 1024, Image.INTERPOLATE_NEAREST)
+    logo.resize(1024, 1024, Image.INTERPOLATE_LANCZOS)
     logo.convert(Image.FORMAT_RGBA8)
     image.blend_rect(logo, Rect2i(0, 0, 1024, 1024), Vector2i.ZERO)
     image.convert(Image.FORMAT_RGB8)
