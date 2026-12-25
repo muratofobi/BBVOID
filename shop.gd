@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Skills = preload("res://ball_skills.gd")
 const WHITE = Color.WHITE
 const PALETTE = [Color("0b88fc"),Color("fff600"),Color("fc1691"),Color("aa50fa"),Color("00fb32"),Color("fc8100"),WHITE]
 const NAMES = ["BLUE","YELLOW","PINK","PURPLE","GREEN","ORANGE","WHITE"]
@@ -42,6 +43,7 @@ var rows = [PACKS,CHARACTERS,[]]
 var pages = [0,0,0]
 var product = {}
 var pattern = "plain"
+var offered_level = -1
 var preview = 6
 var commerce
 var dialog = ""
@@ -135,6 +137,33 @@ func open_color(g,skin):
 	preview=g.cfg.ball_color if skin==g.cfg.ball else 6
 	dialog=""
 	g.show_screen("color")
+
+func upgrade(g,confirm=false):
+	if g.screen!="skill" or pattern not in g.cfg.balls: return
+	var lv=Skills.level(g.cfg,pattern)
+	var price=Skills.cost(lv)
+	if price==0 or (confirm and offered_level!=lv):
+		popup(g,"","")
+		return
+	if g.cfg.coin<price:
+		popup(g,"NOT ENOUGH FUNDS","YOU NEED %d COINS"%price)
+		return
+	if not confirm:
+		offered_level=lv
+		popup(g,"UPGRADE?","SPEND %d COINS FOR LV %d?"%[price,lv+1])
+		return
+	offered_level=-1
+	var previous=g.cfg.skill_levels.duplicate()
+	g.cfg.coin-=price
+	g.cfg.skill_levels[pattern]=lv+1
+	if not g.save():
+		g.cfg.coin+=price
+		g.cfg.skill_levels=previous
+		g.save_data.set_value("local","coin",g.cfg.coin)
+		g.save_data.set_value("local","skill_levels",previous)
+		popup(g,"SAVE FAILED","NO COINS SPENT")
+		return
+	popup(g,"UPGRADED",Skills.NAMES[pattern]+"   LV "+str(lv+1))
 
 func available(cfg,skin,i):
 	return skin in cfg.balls and (i==6 or (i>=0 and i<6 and skin+":"+str(i) in cfg.colors))
@@ -234,7 +263,8 @@ func ad_event(g,id,reward):
 
 func activate(g,k):
 	if dialog!="":
-		if k=="confirm" and dialog=="ARE YOU SURE?": buy(g,true)
+		if k=="confirm" and dialog=="UPGRADE?": upgrade(g,true)
+		elif k=="confirm" and dialog=="ARE YOU SURE?": buy(g,true)
 		elif k in ["back","ok","cancel"]: popup(g,"","")
 		return
 	if k=="back":
@@ -242,7 +272,7 @@ func activate(g,k):
 			g.show_screen("character")
 			return
 		if g.screen=="detail": today=Time.get_date_string_from_system(false)
-		g.show_screen({"color":"ball","detail":"shop","shop":"home"}[g.screen])
+		g.show_screen({"skill":"color","color":"ball","detail":"shop","shop":"home"}[g.screen])
 	elif k=="wear" and from_skin and product.hero in g.cfg.heroes:
 		g.cfg.hero=product.hero
 		g.save()
@@ -251,6 +281,8 @@ func activate(g,k):
 	elif k=="daily": daily(g)
 	elif k=="ad": watch(g)
 	elif k=="privacy": g.commerce.request(g,k)
+	elif k=="skill" and g.screen=="color": g.show_screen("skill")
+	elif k=="upgrade": upgrade(g)
 	elif k=="apply" and available(g.cfg,pattern,preview):
 		g.cfg.ball=pattern
 		g.cfg.ball_color=preview
@@ -356,9 +388,9 @@ func tick(g,dt):
 func layout(g):
 	var mid=round(g.height/2)
 	if dialog!="":
-		if dialog=="ARE YOU SURE?":
+		if dialog in ["ARE YOU SURE?","UPGRADE?"]:
 			g.add("cancel",46,mid+17,167,56,"CANCEL",21)
-			g.add("confirm",231,mid+17,167,56,"BUY",21)
+			g.add("confirm",231,mid+17,167,56,"UPGRADE" if dialog=="UPGRADE?" else "BUY",21)
 		else: g.add("ok",132,mid+17,180,56,"OK",22)
 		return
 	match g.screen:
@@ -395,7 +427,14 @@ func layout(g):
 			for i in 7:
 				var x=222+(i-1.5)*106 if i<4 else 222+(i-5)*114
 				g.add("shade"+str(i),x-48,mid-30+(117 if i>3 else 0),96,96)
-			g.add("apply",40,g.height-104,364,69,"EQUIP",38,available(g.cfg,pattern,preview))
+			g.add("skill",22,g.height-104,198,69,"SKILL INFO",21)
+			g.add("apply",232,g.height-104,190,69,"EQUIP",26,available(g.cfg,pattern,preview))
+		"skill":
+			g.add("back",13,33,123,41)
+			var lv=Skills.level(g.cfg,pattern)
+			var owned=pattern in g.cfg.balls
+			var caption="MAX LEVEL" if owned else "UNLOCK AT LEVEL %d"%g.BALL_REWARDS.find_key(pattern)
+			g.add("upgrade",22,g.height-104,400,69,caption,22,owned and lv<Skills.MAX_LEVEL)
 
 func frame(g,r,col=WHITE,k=3,ornate=true):
 	# Square stepped corners with a single inset pixel rivet.
@@ -497,6 +536,11 @@ func button(g,item,r,col):
 		else:
 			triangle(g,c-Vector2(r.size.x*0.26,0),-1,col)
 			g.letters("BACK",c+Vector2(13,0),18,r.size.x*0.55,col)
+	elif k=="upgrade" and item.enabled:
+		var value=Skills.cost(Skills.level(g.cfg,pattern))
+		g.letters("UPGRADE",c-Vector2(74,0),24,160,col)
+		art(g,"coin",c+Vector2(43,0),30,30)
+		g.digits(value,c+Vector2(106,0),24,17,3,col)
 	elif k=="buy": price(g,product,r,col,true)
 	elif k=="daily":
 		g.sprite("gift",Rect2(r.position+Vector2(24,17),Vector2(34,34)),col)
@@ -526,11 +570,37 @@ func moving_row(g,n):
 	for x in [-PAGE_WIDTH,422]:
 		g.draw_rect(Rect2(x,y,PAGE_WIDTH+22,SIZES[n].y),Color.BLACK)
 
+func skill_info(g):
+	var lv=Skills.level(g.cfg,pattern)
+	var mid=round(g.height/2)
+	var known=pattern in g.cfg.balls
+	balance(g,"coin",54)
+	g.letters(Skills.NAMES[pattern],Vector2(222,mid-277),28,386)
+	art(g,"ball" if pattern=="plain" else pattern,Vector2(222,mid-176),114,114,PALETTE[preview])
+	if not known: art(g,"lock",Vector2(272,mid-137),30,34)
+	g.letters("LEVEL %d OF %d"%[lv,Skills.MAX_LEVEL],Vector2(222,mid-84),18,350)
+	for i in Skills.MAX_LEVEL:
+		var bar=Rect2(44+i*18,mid-58,14,13)
+		if i<lv: g.draw_rect(bar,g.NEON)
+		else: g.border(bar,2,Color("575757"))
+	for i in 2:
+		g.letters(Skills.INFO[pattern][i],Vector2(222,mid-9+i*25),16,378)
+	frame(g,Rect2(22,mid+51,400,196))
+	g.letters("CURRENT",Vector2(222,mid+80),16,334,g.NEON)
+	g.letters(Skills.description(pattern,lv),Vector2(222,mid+114),20,356)
+	g.draw_rect(Rect2(48,mid+147,348,2),WHITE)
+	if lv<Skills.MAX_LEVEL:
+		g.letters("NEXT LEVEL",Vector2(222,mid+177),16,334)
+		g.letters(Skills.description(pattern,lv+1),Vector2(222,mid+212),20,356)
+	else:
+		g.letters("MAX LEVEL",Vector2(222,mid+197),22,334,g.NEON)
+
 func paint(g):
 	var mid=round(g.height/2)
 	if dialog!="":
 		# Only the dialog receives input. The detail remains visible underneath.
 		if g.screen=="detail": detail(g)
+		elif g.screen=="skill": skill_info(g)
 		g.draw_rect(Rect2(0,0,444,g.height),Color(0,0,0,0.83))
 		var box=Rect2(20,mid-94,404,188)
 		g.draw_rect(box,Color.BLACK)
@@ -555,6 +625,7 @@ func paint(g):
 					if pages[n]==i: g.draw_rect(box,WHITE)
 					else: g.border(box,2,WHITE)
 		"detail": detail(g)
+		"skill": skill_info(g)
 		"color":
 			g.letters("BALL COLOR",Vector2(290,54),23,191)
 			for x in [149,394]:

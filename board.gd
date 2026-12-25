@@ -45,6 +45,7 @@ const STAGES = [
 	[[10,0,-10,10,-11,0,10],[11,0,12,0,12,0,11],[0,6,0,-7,0,6,0],[0,11,10,0,10,11,0],[-10,0,0,P,0,0,-11],[10,10,11,0,11,10,10],[10,12,11,13,11,12,10]],
 	[[11,10,-11,0,-10,10,11],[10,0,11,13,11,0,10],[-6,0,7,0,7,0,-6],[12,10,0,P,0,10,12],[10,11,-10,0,-11,11,10],[0,10,11,0,11,10,0],[12,11,12,13,12,11,12]]
 ]
+const Skills = preload("res://ball_skills.gd")
 const R = 7.0
 const HALF = 26.5
 const LEFT = 13.0
@@ -82,9 +83,17 @@ var direction = Vector2.UP
 var firing = false
 var result = ""
 var rng = RandomNumberGenerator.new()
+# Skill rolls must not advance the level generator.
+var skill_rng = RandomNumberGenerator.new()
+var skill = Skills.effect("plain",0)
+var radius = R
+var ball_speed = SPEED
 signal sound(kind)
 
-func start(level, bottom, story_balls=1):
+func start(level, bottom, story_balls=1, pattern="plain", skill_level=0):
+	skill=Skills.effect(pattern,skill_level)
+	radius=R*(1.0+skill.growth/100.0)
+	ball_speed=SPEED*(1.0+skill.velocity/100.0)
 	broken = 0
 	hundredths = 0
 	bonus = 0
@@ -95,6 +104,9 @@ func start(level, bottom, story_balls=1):
 	var rows_to_floor = floor((bottom-166.0)/PITCH)
 	if bottom-166.0-rows_to_floor*PITCH<2*R:
 		pitch = (bottom-166.0)/rows_to_floor
+	elif bottom-166.0-rows_to_floor*PITCH<2*radius:
+		# Keep the original losing row, but leave space for the larger launch.
+		pitch = (bottom-166.0-2*radius-0.01)/rows_to_floor
 	turn = 1
 	score = 0
 	count = story_balls if stage else 1
@@ -157,7 +169,7 @@ func endless_row(row):
 		add_cell(slots[amount],row,P)
 
 func launch():
-	return Vector2(origin,baseline-R)
+	return Vector2(origin,baseline-radius)
 
 func aim(v):
 	if v.length()<9 or v.y>=0:
@@ -174,6 +186,9 @@ func fire(d):
 	hundredths = 0
 	bonus = 0
 	pending = count
+	if skill.multi_chance and skill_rng.randi_range(0,9999)<skill.multi_chance:
+		# Only this volley receives extra launches. Permanent count stays intact.
+		pending += skill.extra
 	delay = 0.0
 	sound.emit("fire")
 
@@ -191,12 +206,12 @@ func trace(p:Vector2,d:Vector2,limit:float):
 	var normal = Vector2.ZERO
 	var hit = null
 	if abs(d.x)>0.000001:
-		var tx = ((RIGHT-R if d.x>0 else LEFT+R)-p.x)/d.x
+		var tx = ((RIGHT-radius if d.x>0 else LEFT+radius)-p.x)/d.x
 		if tx<=best:
 			best = maxf(tx,0)
 			normal = Vector2.LEFT if d.x>0 else Vector2.RIGHT
 	if abs(d.y)>0.000001:
-		var ty = ((baseline-R if d.y>0 else TOP+R)-p.y)/d.y
+		var ty = ((baseline-radius if d.y>0 else TOP+radius)-p.y)/d.y
 		if ty<=best:
 			best = maxf(ty,0)
 			normal = Vector2.UP if d.y>0 else Vector2.DOWN
@@ -204,9 +219,9 @@ func trace(p:Vector2,d:Vector2,limit:float):
 	for b in blocks:
 		if b.kind=="plus_one" or b.hp<=0: continue
 		var q:Vector2 = p-b.pos
-		if abs(q.x)>HALF+R+best or abs(q.y)>HALF+R+best: continue
+		if abs(q.x)>HALF+radius+best or abs(q.y)>HALF+radius+best: continue
 		if b.kind=="orb":
-			var t = disk(q,d,HALF+R)
+			var t = disk(q,d,HALF+radius)
 			if t<best:
 				best=t
 				normal=(q+t*d).normalized()
@@ -217,14 +232,14 @@ func trace(p:Vector2,d:Vector2,limit:float):
 			var n:Vector2 = edge[3]
 			var dot = d.dot(n)
 			if dot < -0.000001:
-				var t = (R-a.dot(n))/dot
+				var t = (radius-a.dot(n))/dot
 				if t>=-0.0001 and t<best:
 					var projection = (a+d*t).dot(edge[1])
 					if projection>=0 and projection<=edge[2]:
 						best=maxf(t,0)
 						normal=n
 						hit=b
-			var cap = disk(a,d,R)
+			var cap = disk(a,d,radius)
 			if cap<best:
 				best=cap
 				normal=(a+d*cap).normalized()
@@ -241,7 +256,7 @@ func reflect(d,n):
 func guide(d):
 	var dots = []
 	var p = launch()
-	for i in 10:
+	for i in 10+skill.dots:
 		var left = 21.0 if i==0 else 17.0
 		for j in 12:
 			if left<=0.00001: break
@@ -258,7 +273,22 @@ func guide(d):
 
 func strike(b, contact):
 	if b.hp<=0 or b.kind=="plus_one": return
-	b.hp -= 1
+	damage(b,contact,1)
+	if not skill.chain_chance or skill_rng.randi_range(0,9999)>=skill.chain_chance: return
+	var closest=null
+	var best=INF_DIST
+	for other in blocks:
+		if is_same(other,b) or other.hp<=0 or other.kind=="plus_one": continue
+		var distance=b.pos.distance_squared_to(other.pos)
+		if distance<best:
+			best=distance
+			closest=other
+	if closest!=null:
+		# A secondary hit uses the same scoring path but cannot trigger a chain.
+		damage(closest,closest.pos,skill.damage)
+
+func damage(b,contact,amount):
+	b.hp=maxi(0,b.hp-amount)
 	b.flash = FLASH
 	sparks.append({pos=contact,time=FLASH})
 	if stage==0 and b.hp==0:
@@ -281,7 +311,7 @@ func move_ball(ball, distance):
 		if distance<=0.00001: break
 		var h = trace(ball.pos,ball.dir,distance)
 		for b in blocks:
-			if b.kind=="plus_one" and b.hp>0 and disk(ball.pos-b.pos,ball.dir,R+12)<=h[0]:
+			if b.kind=="plus_one" and b.hp>0 and disk(ball.pos-b.pos,ball.dir,radius+12)<=h[0]:
 				b.hp = 0
 				reset_watch(ball)
 				bonus += 1
@@ -290,14 +320,14 @@ func move_ball(ball, distance):
 		if abs(ball.dir.y)>STALL_SLOPE or abs(ball.pos.y-ball.start_y)>STALL_DY:
 			reset_watch(ball)
 		else:
-			ball.still += h[0]/SPEED
+			ball.still += h[0]/ball_speed
 		distance -= h[0]
 		if h[1]==Vector2.ZERO: break
 		if h[2] is String:
 			ball.remaining = distance
 			return true
 		if h[2]!=null:
-			strike(h[2],ball.pos-R*h[1])
+			strike(h[2],ball.pos-radius*h[1])
 			reset_watch(ball)
 		elif h[1].x!=0:
 			var wall = int(h[1].x)
@@ -326,12 +356,12 @@ func step(dt, speed_scale=1.0):
 			# Interpolate the remaining distance so a late natural landing can retarget smoothly.
 			var elapsed = ball.recall
 			ball.recall = minf(1.0,elapsed+dt/(RECALL_TIME*speed_scale))
-			var target = Vector2(returned if returned>=0 else origin,baseline-R)
+			var target = Vector2(returned if returned>=0 else origin,baseline-radius)
 			var a = smoothstep(0.0,1.0,elapsed)
 			var b = smoothstep(0.0,1.0,ball.recall)
 			ball.pos = ball.pos.lerp(target,(b-a)/maxf(0.000001,1.0-a))
 			if ball.recall<1.0: active.append(ball)
-		elif move_ball(ball,dt*SPEED):
+		elif move_ball(ball,dt*ball_speed):
 			if returned<0 and ball.remaining>first:
 				first=ball.remaining
 				landing=ball.pos.x

@@ -1,5 +1,6 @@
 extends Node2D
 
+const Skills = preload("res://ball_skills.gd")
 const Board = preload("res://board.gd")
 const FONT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!0123456789-+:%"
 const NEON = Color("00f6fa")
@@ -33,7 +34,7 @@ const TEXT = {
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
 var restore_after_login = false
-var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=6,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=7,skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -127,7 +128,17 @@ func read_save():
 			cfg.unlocked=maxi(cfg.unlocked,mini(level+1,Board.STAGES.size()))
 		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
 			if part not in cfg.parts: cfg.parts.append(part)
-		cfg.version=6
+	var changed=seed_balls or file.get_value("local","version",1)<7
+	if not cfg.skill_levels is Dictionary:
+		cfg.skill_levels={}
+		changed=true
+	for id in skins:
+		var lv=Skills.level(cfg,id)
+		if cfg.skill_levels.has(id) and (not cfg.skill_levels[id] is int or cfg.skill_levels[id]!=lv):
+			cfg.skill_levels[id]=lv
+			changed=true
+	if changed:
+		cfg.version=maxi(7,cfg.version)
 		save()
 
 func save():
@@ -209,7 +220,7 @@ func layout():
 	if screen in ["modes","skin","settings","character","ball"]:
 		add("back",37,36,68,54)
 	match screen:
-		"shop","detail","color": shop.layout(self)
+		"shop","detail","color","skill": shop.layout(self)
 		"home":
 			add("gear",373,16,52,51)
 			add("shop",107,mid-195,232,71,"",37)
@@ -308,7 +319,7 @@ func begin(level):
 	speed=1
 	settled=false
 	pending_clear=0
-	board.start(level,bottom,cfg.story_balls)
+	board.start(level,bottom,cfg.story_balls,cfg.ball,Skills.level(cfg,cfg.ball))
 	accumulator=0.0
 	show_screen("game")
 
@@ -333,7 +344,7 @@ func activate(k):
 		cfg.games_since_ad=(cfg.games_since_ad+1)%2
 		if cfg.games_since_ad==0 and commerce.native and not last_shot_ad:
 			commerce.native.store_command("interstitial")
-	if screen in ["shop","detail","color"]:
+	if screen in ["shop","detail","color","skill"]:
 		shop.activate(self,k)
 		return
 	match k:
@@ -587,7 +598,7 @@ func border(r,k,col):
 func button_art(item,offset,col):
 	var r = Rect2(item.rect.position+offset,item.rect.size)
 	var c = r.get_center()
-	if screen in ["shop","detail","color"]:
+	if screen in ["shop","detail","color","skill"]:
 		shop.button(self,item,r,col)
 		return
 	if screen=="result" and board.result=="loss" and item.key in ["leaderboard","retry"]:
@@ -621,6 +632,9 @@ func button_art(item,offset,col):
 				var available=skin in cfg.balls
 				var ink=NEON if skin==cfg.ball else (col if available else Color("484848"))
 				border(r,5,ink)
+				if available:
+					letters("LV "+str(Skills.level(cfg,skin)),Vector2(c.x,r.end.y-17),12,72,ink)
+					c.y-=9
 				sprite("ball" if skin=="plain" else skin,Rect2(c-Vector2(21,21),Vector2(42,42)),shop.PALETTE[cfg.ball_color] if skin==cfg.ball else (col if available else ink))
 				if not available: sprite("lock",Rect2(r.end-Vector2(25,28),Vector2(18,21)))
 				return
@@ -686,7 +700,7 @@ func multiplier(value,center,h,col):
 	letters("X",center+Vector2(str(value).length()*(w+2)*0.5,2),w,w,col)
 
 func launcher_rect(x, width_px):
-	var gap = Board.R + 4
+	var gap = ceil(board.radius) + 4
 	var right = round(x) + gap
 	var left = right if right + width_px <= Board.RIGHT else round(x) - gap - width_px
 	return Rect2(left, height - HERO_BACKS.get_height(), width_px, HERO_BACKS.get_height())
@@ -739,22 +753,25 @@ func gameplay():
 			draw_rect(Rect2((s.pos+delta).round(),Vector2(3,3)),neon)
 	if aiming and aim_dir!=Vector2.ZERO:
 		var i=0
-		for point in board.guide(aim_dir):
-			var size = 6 if i in [0,9] else 5
+		var points=board.guide(aim_dir)
+		for point in points:
+			var size = 6 if i==0 or i==points.size()-1 else 5
 			draw_rect(Rect2((point-Vector2.ONE*size*0.5).round(),Vector2.ONE*size),WHITE)
 			i+=1
 	var skin="ball" if cfg.ball=="plain" else cfg.ball
+	var diameter=round(2*board.radius)
+	var size_px=Vector2.ONE*diameter
 	for ball in board.balls:
-		sprite(skin,Rect2((ball.pos-Vector2(7,7)).round(),Vector2(14,14)),shop.PALETTE[cfg.ball_color])
+		sprite(skin,Rect2((ball.pos-size_px/2).round(),size_px),shop.PALETTE[cfg.ball_color])
 	if not board.firing or board.pending or board.returned>=0:
 		var x = board.returned if board.firing and board.returned>=0 else board.origin
-		sprite(skin,Rect2(round(x)-7,bottom-14,14,14),shop.PALETTE[cfg.ball_color])
+		sprite(skin,Rect2(round(x-diameter/2),bottom-diameter,diameter,diameter),shop.PALETTE[cfg.ball_color])
 
 func _draw():
 	if screen=="home":
 		var y=round(height*0.5)-299
 		sprite("logo",Rect2(41,y-58,362,116))
-	elif screen in ["shop","detail","color"]: shop.paint(self)
+	elif screen in ["shop","detail","color","skill"]: shop.paint(self)
 	elif screen=="settings" and commerce.restore_status!="":
 		letters(commerce.restore_status,Vector2(222,round(height*0.5)+340),15,380,NEON)
 	elif screen=="game": gameplay()
