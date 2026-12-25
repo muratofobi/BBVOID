@@ -5,6 +5,7 @@ const XS = [133, 299, 156, 305, 134, 295, 135, 284, 129, 296]
 const CYAN = Color("00f6fa")
 const DIM = Color("505054")
 const MOVE_TIME = 0.85
+var hero_choice=false
 var phase = ""
 var cleared = 0
 var timer = 0.0
@@ -27,7 +28,7 @@ func load_art(g):
 	for hero in g.HEROES:
 		if hero in ["cat","hollow","sylva","void_walker"]: continue
 		for suffix in ["_idle","_move","_shadow"]: keys.append(hero+suffix)
-	for i in count: keys.append("island_%02d"%(i+1))
+	for i in mini(count,20): keys.append("island_%02d"%(i+1))
 	for k in keys: g.images[k]=load("res://art/"+k+".png")
 	var random = RandomNumberGenerator.new()
 	random.seed=420
@@ -45,6 +46,7 @@ func resize(g):
 	drag_id=-1
 
 func enter(g,level):
+	hero_choice=false
 	cleared = level
 	active = g.cfg.unlocked
 	phase = ""
@@ -54,8 +56,16 @@ func enter(g,level):
 		camera=focus(level)
 		phase="chest" if (g.REWARDS.has(level) or g.BALL_REWARDS.has(level)) else "path"
 
+func ball_choice(g):
+	return g.BALL_REWARDS.has(cleared) and not hero_choice
+
 func advance(g):
 	timer=0.0
+	if ball_choice(g) and g.REWARDS.has(cleared):
+		hero_choice=true
+		g.sound("reward")
+		g.layout()
+		return
 	if cleared==count:
 		phase=""
 	elif cleared%g.PART_SIZE==0:
@@ -183,7 +193,7 @@ func path(g,n,alpha):
 	g.draw_set_transform(Vector2.ZERO)
 
 func chest(g,n,c):
-	var small=g.BALL_REWARDS.has(n)
+	var small=not g.REWARDS.has(n)
 	var loc=c+Vector2(62 if c.x<222 else -62,20 if small else 13)
 	var opening=n==cleared and phase=="chest"
 	var claimed=n in g.cfg.claimed and not opening
@@ -220,7 +230,7 @@ func chest(g,n,c):
 func island(g,n,fade):
 	var c=point(n)
 	if c.y<HEADER-113 or c.y>g.height+80: return
-	var name="island_%02d"%n
+	var name="island_%02d"%((n-1)%20+1)
 	var size=g.images[name].get_size()
 	var box=Rect2(c+Vector2(-size.x,27),size*2)
 	var tint=Color(1,1,1,fade)
@@ -308,7 +318,7 @@ func paint(g):
 		var box=Rect2(24,mid-289,396,578)
 		g.draw_rect(box,Color.BLACK)
 		g.border(box,5,Color.WHITE)
-		var small=g.BALL_REWARDS.has(cleared)
+		var small=ball_choice(g)
 		g.letters("NEW BALL" if small else "NEW CHARACTER",Vector2(222,mid-232),27,348)
 		g.letters("UNLOCKED!",Vector2(222,mid-192),29,320)
 		if small:

@@ -12,7 +12,7 @@ const HERO_BACKS = preload("res://art/hero_backs.png")
 # Visible left edge and width in each 160 px cell, in HEROES order.
 const BACK_BOUNDS = [Vector2i(44,71),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
 	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95),Vector2i(29,100)]
-const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
+const BALL_REWARDS = {5:"A1",10:"B2",15:"A3",20:"B4",25:"C5",30:"C6",35:"C7",40:"C8"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
 var commerce = preload("res://commerce.gd").new()
@@ -21,7 +21,11 @@ var settled = true
 var earned = 0
 var pending_clear = 0
 var previous_best = 0
-const REWARDS = {5:1,10:2,15:3,20:4}
+const REWARDS = {10:1,20:2,30:3,40:4}
+var reviving=false
+var credited=0
+var ad_message=""
+var last_shot_ad=false
 const PART_SIZE = 5
 const TEXT = {
 	"endless":"ENDLESS MODE","levels":"STORY MODE","retry":"PLAY AGAIN",
@@ -29,7 +33,7 @@ const TEXT = {
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
 var restore_after_login = false
-var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=5,coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -114,8 +118,14 @@ func read_save():
 		cfg.story_balls = 1 + unique.size()
 	if cfg.ball not in skins or cfg.ball not in cfg.balls: cfg.ball="plain"
 	if not shop.available(cfg,cfg.ball,cfg.ball_color): cfg.ball_color=6
-	if seed_balls or file.get_value("local","version",1)<4:
-		cfg.version=4
+	if seed_balls or file.get_value("local","version",1)<5:
+		cfg.claimed=[]
+		for level in cfg.completed:
+			grant(level)
+			cfg.unlocked=maxi(cfg.unlocked,mini(level+1,Board.STAGES.size()))
+		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
+			if part not in cfg.parts: cfg.parts.append(part)
+		cfg.version=5
 		save()
 
 func save():
@@ -139,7 +149,7 @@ func grant(level):
 	if BALL_REWARDS.has(level):
 		var pattern=BALL_REWARDS[level]
 		if pattern not in cfg.balls: cfg.balls.append(pattern)
-	else:
+	if REWARDS.has(level):
 		var hero=REWARDS[level]
 		if hero not in cfg.heroes: cfg.heroes.append(hero)
 
@@ -223,7 +233,7 @@ func layout():
 			for i in (HEROES.size() if hero_page else skins.size()):
 				var per_row=mini(3,(HEROES.size() if hero_page else skins.size())-3*int(i/3.0))
 				var x=222+(i%3-(per_row-1)/2.0)*(w+gap)-w*0.5
-				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
+				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-48+(int(i/3.0)-1)*118
 				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
 		"rankings":
 			add("back",24,35,48,38)
@@ -250,11 +260,17 @@ func layout():
 			row("settings",mid)
 			row("home",mid+135)
 		"result":
-			if board.stage: row("map",mid-45)
+			if board.result=="loss":
+				add("revive",31,mid-65,382,66,"LOADING" if reviving else "WATCH AD TO CONTINUE",19,not reviving)
+				add("map" if board.stage else "leaderboard",31,mid+23,382,66,"MAP" if board.stage else "LEADER BOARD",22)
+				add("retry",31,mid+111,382,76,label("retry"),27)
+				add("home",31,mid+209,382,76,label("home"),27)
+			elif board.stage: row("map",mid-45)
 			else:
 				add("leaderboard",31,mid-66,382,72,"LEADER BOARD",24)
-			row("retry",mid+90)
-			row("home",mid+225)
+			if board.result!="loss":
+				row("retry",mid+90)
+				row("home",mid+225)
 
 func reset_input():
 	if screen=="shop": shop.cancel_drag()
@@ -284,6 +300,9 @@ func begin(level):
 		previous_best=cfg.best_v2
 		ranks.start_run()
 	if commerce.native: commerce.native.store_command("preloadInterstitial")
+	credited=0
+	ad_message=""
+	last_shot_ad=false
 	speed=1
 	settled=false
 	pending_clear=0
@@ -291,7 +310,27 @@ func begin(level):
 	accumulator=0.0
 	show_screen("game")
 
+func revive_result(success):
+	if not reviving: return
+	reviving=false
+	if not success:
+		ad_message="AD INCOMPLETE OR UNAVAILABLE"
+		layout()
+		queue_redraw()
+		return
+	ad_message=""
+	last_shot_ad=false
+	settled=false
+	board.revive()
+	show_screen("game")
+	if board.result=="win": finish()
+
 func activate(k):
+	if reviving: return
+	if screen=="result" and k in ["retry","map","home"]:
+		cfg.games_since_ad=(cfg.games_since_ad+1)%2
+		if cfg.games_since_ad==0 and commerce.native and not last_shot_ad:
+			commerce.native.store_command("interstitial")
 	if screen in ["shop","detail","color"]:
 		shop.activate(self,k)
 		return
@@ -308,7 +347,7 @@ func activate(k):
 		"equip","continue":
 			if world.phase!="choice": return
 			if k=="equip":
-				if BALL_REWARDS.has(world.cleared):
+				if world.ball_choice(self):
 					cfg.ball=BALL_REWARDS[world.cleared]
 					cfg.ball_color=6
 				else: cfg.hero=REWARDS[world.cleared]
@@ -317,6 +356,13 @@ func activate(k):
 		"1x","2x","4x": speed=int(k.left(1))
 		"pause": show_screen("pause")
 		"resume": show_screen("game")
+		"revive":
+			if screen!="result" or board.result!="loss": return
+			reviving=true
+			ad_message=""
+			if commerce.native:
+				commerce.watch(revive_result.bind(true),revive_result.bind(false))
+			else: revive_result(false)
 		"retry": begin(board.stage)
 		"shop": shop.open(self)
 		"leaderboard":
@@ -356,8 +402,9 @@ func finish():
 	if settled or screen!="game" or board.result=="": return
 	settled=true
 	var won=board.stage>0 and board.result=="win"
-	earned=(board.stage*10 if won else 0) if board.stage else int(board.score/50)
-	cfg.coin+=earned
+	earned=(board.stage*5 if won else 0) if board.stage else int(board.score/50)
+	cfg.coin+=earned-credited
+	credited=earned
 	var first_clear=won and board.stage not in cfg.completed
 	if first_clear:
 		cfg.story_balls = board.count
@@ -365,13 +412,11 @@ func finish():
 	if not board.stage:
 		cfg.best_v2=max(cfg.best_v2,board.score)
 		if board.score>previous_best: ranks.record(self,board.score)
-	cfg.games_since_ad=(cfg.games_since_ad+1)%2
 	save()
 	sound(board.result)
 	pending_clear=board.stage if first_clear else 0
 	show_screen("result")
-	if cfg.games_since_ad==0 and commerce.native:
-		commerce.native.store_command("interstitial")
+
 
 func _notification(what):
 	if not is_node_ready(): return
@@ -386,6 +431,7 @@ func _notification(what):
 		music.stream_paused=false
 
 func _input(e):
+	if reviving: return
 	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 		if screen=="levels" and world.phase!="":
 			world.skip(self)
@@ -490,6 +536,11 @@ func _process(dt):
 			if not board.stage and board.score>cfg.best_v2:
 				cfg.best_v2=board.score
 				save()
+			last_shot_ad = board.stage==0 and (board.turn-1)%30==0
+			if last_shot_ad and commerce.native:
+				commerce.native.store_command("interstitial")
+			elif board.stage==0 and (board.turn-1)%30==25 and commerce.native:
+				commerce.native.store_command("preloadInterstitial")
 			if board.result!="": finish()
 			break
 	if not board.firing: accumulator=0
@@ -699,7 +750,9 @@ func _draw():
 		letters(label(board.result),Vector2(222,mid-340 if not board.stage else mid-295),40,400)
 		if not board.stage:
 			digits("%06d"%board.score,Vector2(222,mid-274),48,32,6)
-			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-99),19,385)
+			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-123),19,385)
+		if board.result=="loss":
+			letters(ad_message if ad_message!="" else "CLEAR BOTTOM ROW",Vector2(222,mid-90),14,380,NEON)
 		if not board.stage or board.result=="win":
 			sprite("coin",Rect2(197,mid-226,50,50))
 			digits(earned,Vector2(222,mid-145),32,22,4)

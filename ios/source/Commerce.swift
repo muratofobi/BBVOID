@@ -128,13 +128,13 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         }
     }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
-        if showingInterstitial != nil { showingInterstitial = nil; return }
+        if showingInterstitial != nil { showingInterstitial = nil; preloadInterstitial(); return }
         guard self.ad != nil else { return }
         self.ad = nil
         emit(earned ? "reward" : "noAd")
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
-        if showingInterstitial != nil { showingInterstitial = nil; return }
+        if showingInterstitial != nil { showingInterstitial = nil; preloadInterstitial(); return }
         self.ad = nil
         emit("noAd")
     }
