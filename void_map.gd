@@ -5,7 +5,6 @@ const XS = [133, 299, 156, 305, 134, 295, 135, 284, 129, 296]
 const CYAN = Color("00f6fa")
 const DIM = Color("505054")
 const MOVE_TIME = 0.85
-var hero_choice=false
 var phase = ""
 var cleared = 0
 var timer = 0.0
@@ -46,7 +45,6 @@ func resize(g):
 	drag_id=-1
 
 func enter(g,level):
-	hero_choice=false
 	cleared = level
 	active = g.cfg.unlocked
 	phase = ""
@@ -56,16 +54,8 @@ func enter(g,level):
 		camera=focus(level)
 		phase="chest" if (g.REWARDS.has(level) or g.BALL_REWARDS.has(level)) else "path"
 
-func ball_choice(g):
-	return g.BALL_REWARDS.has(cleared) and not hero_choice
-
 func advance(g):
 	timer=0.0
-	if ball_choice(g) and g.REWARDS.has(cleared):
-		hero_choice=true
-		g.sound("reward")
-		g.layout()
-		return
 	if cleared==count:
 		phase=""
 	elif cleared%g.PART_SIZE==0:
@@ -172,7 +162,7 @@ func route(n,t):
 	var side=sign(b.x-a.x)
 	var from=a+Vector2(47*side,-8)
 	var to=b+Vector2(-49*side,86)
-	if n%5 in [0,3]: from+=Vector2((42 if n%5==0 else 32)*side,-5)
+	if n%5==0: from+=Vector2((42 if n%10==0 else 32)*side,-5)
 	return from.bezier_interpolate(from+Vector2(29*side,0),to+Vector2(-12*side,22),to,t)
 
 func path(g,n,alpha):
@@ -193,7 +183,7 @@ func path(g,n,alpha):
 	g.draw_set_transform(Vector2.ZERO)
 
 func chest(g,n,c):
-	var small=not g.REWARDS.has(n)
+	var small=g.BALL_REWARDS.has(n)
 	var loc=c+Vector2(62 if c.x<222 else -62,20 if small else 13)
 	var opening=n==cleared and phase=="chest"
 	var claimed=n in g.cfg.claimed and not opening
@@ -318,7 +308,7 @@ func paint(g):
 		var box=Rect2(24,mid-289,396,578)
 		g.draw_rect(box,Color.BLACK)
 		g.border(box,5,Color.WHITE)
-		var small=ball_choice(g)
+		var small=g.BALL_REWARDS.has(cleared)
 		g.letters("NEW BALL" if small else "NEW CHARACTER",Vector2(222,mid-232),27,348)
 		g.letters("UNLOCKED!",Vector2(222,mid-192),29,320)
 		if small:

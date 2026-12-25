@@ -108,9 +108,16 @@ func start(level, bottom, story_balls=1):
 	sparks.clear()
 	if stage:
 		var rows = STAGES[stage-1]
+		# Carry rounding across cells so even 1 HP blocks scale fairly.
+		var percent = 150 + maxi(0,stage-10)
+		var remainder = 50
 		for i in rows.size():
 			for x in 7:
 				var v = rows[i][x]
+				if v and v!=P:
+					var scaled = absi(v)*percent+remainder
+					remainder = scaled%100
+					v = signi(v)*floori(scaled/100.0)
 				if v:
 					add_cell(x,i,v)
 	else:

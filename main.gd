@@ -12,7 +12,7 @@ const HERO_BACKS = preload("res://art/hero_backs.png")
 # Visible left edge and width in each 160 px cell, in HEROES order.
 const BACK_BOUNDS = [Vector2i(44,71),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
 	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95),Vector2i(29,100)]
-const BALL_REWARDS = {5:"A1",10:"B2",15:"A3",20:"B4",25:"C5",30:"C6",35:"C7",40:"C8"}
+const BALL_REWARDS = {5:"A1",15:"B2",25:"A3",35:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
 var commerce = preload("res://commerce.gd").new()
@@ -33,7 +33,7 @@ const TEXT = {
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
 var restore_after_login = false
-var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=5,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=6,coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -118,14 +118,16 @@ func read_save():
 		cfg.story_balls = 1 + unique.size()
 	if cfg.ball not in skins or cfg.ball not in cfg.balls: cfg.ball="plain"
 	if not shop.available(cfg,cfg.ball,cfg.ball_color): cfg.ball_color=6
-	if seed_balls or file.get_value("local","version",1)<5:
+	if seed_balls or file.get_value("local","version",1)<6:
+		cfg.balls=cfg.balls.filter(func(id):return id in skins)
+		cfg.colors=cfg.colors.filter(func(key):return key.get_slice(":",0) in skins)
 		cfg.claimed=[]
 		for level in cfg.completed:
 			grant(level)
 			cfg.unlocked=maxi(cfg.unlocked,mini(level+1,Board.STAGES.size()))
 		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
 			if part not in cfg.parts: cfg.parts.append(part)
-		cfg.version=5
+		cfg.version=6
 		save()
 
 func save():
@@ -233,7 +235,7 @@ func layout():
 			for i in (HEROES.size() if hero_page else skins.size()):
 				var per_row=mini(3,(HEROES.size() if hero_page else skins.size())-3*int(i/3.0))
 				var x=222+(i%3-(per_row-1)/2.0)*(w+gap)-w*0.5
-				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-48+(int(i/3.0)-1)*118
+				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
 				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
 		"rankings":
 			add("back",24,35,48,38)
@@ -347,7 +349,7 @@ func activate(k):
 		"equip","continue":
 			if world.phase!="choice": return
 			if k=="equip":
-				if world.ball_choice(self):
+				if BALL_REWARDS.has(world.cleared):
 					cfg.ball=BALL_REWARDS[world.cleared]
 					cfg.ball_color=6
 				else: cfg.hero=REWARDS[world.cleared]
