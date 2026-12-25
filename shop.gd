@@ -8,6 +8,7 @@ const BUNDLE_COST = 120
 const DAILY_COIN = 50
 const DAILY_REMAINS = 2
 const AD_REMAINS = 3
+const DAILY_AD_LIMIT = 5
 const PACKS = [
 	{title="STARTER BUNDLE",art="starter",sku="com.mcosoft.bbvoid.starter",body=["5000 COINS AND HOLLOW","THE WHITE CLOAKED TRAVELER"]},
 	{title="VOID BUNDLE",art="void_bundle",sku="com.mcosoft.bbvoid.void",body=["100 REMAINS COINS","AND MAGIC CAT"]},
@@ -202,8 +203,12 @@ func daily(g):
 
 # The provider receives one callback for its verified reward event and one
 # for dismissal without reward, failure or unavailability.
+func ads_left(g):
+	if Time.get_date_string_from_system(false)>g.cfg.ad_day: return DAILY_AD_LIMIT
+	return maxi(0,DAILY_AD_LIMIT-g.cfg.ads_watched)
+
 func watch(g,debug_provider=Callable()):
-	if active_ad or g.screen!="shop" or dialog!="": return
+	if active_ad or ads_left(g)==0 or g.screen!="shop" or dialog!="": return
 	var provider=rewarded_provider
 	if OS.is_debug_build() and debug_provider.is_valid(): provider=debug_provider
 	if not provider.is_valid():
@@ -216,7 +221,12 @@ func watch(g,debug_provider=Callable()):
 func ad_event(g,id,reward):
 	if not active_ad or id!=active_ad: return
 	active_ad=0
-	if reward:
+	if reward and ads_left(g)>0:
+		var day=Time.get_date_string_from_system(false)
+		if day>g.cfg.ad_day:
+			g.cfg.ad_day=day
+			g.cfg.ads_watched=0
+		g.cfg.ads_watched+=1
 		g.cfg.remains+=AD_REMAINS
 		g.save()
 		if g.screen=="shop": popup(g,"CLAIMED","+%d REMAINS COINS"%AD_REMAINS)
@@ -240,7 +250,7 @@ func activate(g,k):
 	elif k=="buy": buy(g)
 	elif k=="daily": daily(g)
 	elif k=="ad": watch(g)
-	elif k in ["restore","privacy"]: g.commerce.request(g,k)
+	elif k=="privacy": g.commerce.request(g,k)
 	elif k=="apply" and available(g.cfg,pattern,preview):
 		g.cfg.ball=pattern
 		g.cfg.ball_color=preview
@@ -365,9 +375,8 @@ func layout(g):
 					g.add("arrow"+str(n)+side,0 if side=="L" else 420,top(g,n)+size.y/2-26,24,52)
 					g.controls.back().hit=g.controls.back().rect
 			g.add("daily",12,g.height-115,204,68,"",20,today>g.cfg.daily)
-			g.add("ad",228,g.height-115,204,68,"",20,not active_ad)
+			g.add("ad",228,g.height-115,204,68,"",20,not active_ad and ads_left(g)>0)
 			if g.commerce.native:
-				g.add("restore",167,82,105,42,"RESTORE",14,not g.commerce.busy)
 				if g.commerce.privacy: g.add("privacy",12,g.height-42,420,36,"AD PRIVACY",14)
 		"detail":
 			g.add("back",375,25,42,42)
@@ -497,7 +506,7 @@ func button(g,item,r,col):
 		else: g.letters("CLAIMED",c+Vector2(28,0),18,117,col)
 	elif k=="ad":
 		triangle(g,c-Vector2(67,0),1,col)
-		g.letters("LOADING" if active_ad else "WATCH AD",c+Vector2(16,-10),18,141,col)
+		g.letters("LOADING" if active_ad else ("WATCH AD" if ads_left(g)>0 else "LIMIT REACHED"),c+Vector2(16,-10),18,141,col)
 		g.sprite("remains",Rect2(c+Vector2(-7,2),Vector2(21,21)))
 		g.letters("+"+str(AD_REMAINS),c+Vector2(32,13),15,38,col)
 	else: g.letters(item.text,c,item.size,r.size.x-20,col if item.enabled else Color("656565"))

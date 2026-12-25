@@ -28,7 +28,8 @@ const TEXT = {
 	"home":"MAIN MENU","win":"CLEARED","loss":"GAME OVER","map":"STORY MODE",
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
-var cfg = {games_since_ad=0,paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
+var restore_after_login = false
+var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=4,coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -236,6 +237,10 @@ func layout():
 				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] or cfg[key]==0 else str(cfg[key]*10)+"%"),23)
 				add(key+"+",349,y,64,72,"+",28)
 			add("buzz",31,mid+68,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
+			if ranks.plugin:
+				var caption="GAME CENTER SIGN IN" if ranks.player=="" else "GAME CENTER CONNECTED"
+				add("gamecenter",31,mid+172,382,64,caption,18,ranks.player=="")
+				add("restore",31,mid+252,382,60,"RESTORING" if commerce.busy else "RESTORE PURCHASES",17,not commerce.busy)
 		"game":
 			for i in SPEEDS.size():
 				add(str(SPEEDS[i])+"x",231+51*i,11,43,34)
@@ -263,6 +268,7 @@ func reset_input():
 func show_screen(page):
 	reset_input()
 	screen=page
+	if page!="settings": restore_after_login=false
 	hint_time=0
 	if page=="home" or page=="game": resize()
 	else: layout()
@@ -321,6 +327,12 @@ func activate(k):
 			if board.stage!=0: return
 			show_screen("rankings")
 			ranks.refresh(k)
+		"gamecenter":
+			restore_after_login=true
+			ranks.plugin.authenticate()
+		"restore":
+			restore_after_login=false
+			commerce.request(self,"restore")
 		"buzz": cfg.buzz=not cfg.buzz
 		"sfx","music": cfg[k+"_off"]=not cfg[k+"_off"]
 		_:
@@ -443,7 +455,14 @@ func _input(e):
 		queue_redraw()
 
 func _process(dt):
+	var previous_player=ranks.player
 	ranks.tick(self,dt)
+	if screen=="settings" and previous_player!=ranks.player:
+		if restore_after_login and ranks.player!="":
+			restore_after_login=false
+			commerce.request(self,"restore")
+		layout()
+		queue_redraw()
 	commerce.tick(self)
 	if screen in ["shop","detail"]: shop.tick(self,dt)
 	if action!="":
@@ -610,7 +629,8 @@ func draw_launcher():
 	var x = board.returned if board.firing and board.returned >= 0 else board.origin
 	var box = launcher_rect(x, bounds.y)
 	# Leave room below the ball for the count even against a wall.
-	var half = (str(board.count).length()*12+11)*0.5
+	var remaining = board.pending if board.firing else board.count
+	var half = (str(remaining).length()*12+11)*0.5
 	var side = -1 if box.position.x < x else 1
 	var cx = clampf(x-side*(half+4),Board.LEFT+half,Board.RIGHT-half)
 	if side>0:
@@ -622,7 +642,7 @@ func draw_launcher():
 	var right_start=minf(Board.RIGHT,box.end.x+3)
 	draw_rect(Rect2(Board.LEFT,bottom,left_end-Board.LEFT,5),WHITE)
 	draw_rect(Rect2(right_start,bottom,Board.RIGHT-right_start,5),WHITE)
-	multiplier(board.count,Vector2(cx,bottom+18),15,WHITE)
+	multiplier(remaining,Vector2(cx,bottom+18),15,WHITE)
 	var src = Rect2(id * 160 + bounds.x, 0, box.size.x, box.size.y)
 	if box.position.x < x:
 		draw_set_transform(Vector2(box.end.x, box.position.y), 0, Vector2(-1, 1))
@@ -667,6 +687,8 @@ func _draw():
 		var y=round(height*0.5)-299
 		sprite("logo",Rect2(41,y-58,362,116))
 	elif screen in ["shop","detail","color"]: shop.paint(self)
+	elif screen=="settings" and commerce.restore_status!="":
+		letters(commerce.restore_status,Vector2(222,round(height*0.5)+340),15,380,NEON)
 	elif screen=="game": gameplay()
 	elif screen=="levels": world.paint(self)
 	elif screen=="rankings": ranks.paint(self)
