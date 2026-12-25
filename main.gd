@@ -264,9 +264,9 @@ func layout():
 		"result":
 			if board.result=="loss":
 				add("revive",31,mid-65,382,66,"LOADING" if reviving else "WATCH AD TO CONTINUE",19,not reviving)
-				add("map" if board.stage else "leaderboard",31,mid+23,382,66,"MAP" if board.stage else "LEADER BOARD",22)
-				add("retry",31,mid+111,382,76,label("retry"),27)
-				add("home",31,mid+209,382,76,label("home"),27)
+				add("map" if board.stage else "leaderboard",31,mid+23,184,66,"MAP" if board.stage else "LEADERBOARD",14)
+				add("retry",229,mid+23,184,66,label("retry"),14)
+				add("home",31,mid+111,382,76,label("home"),27)
 			elif board.stage: row("map",mid-45)
 			else:
 				add("leaderboard",31,mid-66,382,72,"LEADER BOARD",24)
@@ -590,6 +590,21 @@ func button_art(item,offset,col):
 	if screen in ["shop","detail","color"]:
 		shop.button(self,item,r,col)
 		return
+	if screen=="result" and board.result=="loss" and item.key in ["leaderboard","retry"]:
+		border(r,5,col)
+		var icon=Vector2(r.position.x+24,c.y)
+		if item.key=="leaderboard":
+			draw_polyline(PackedVector2Array([icon+Vector2(-8,-10),icon+Vector2(-7,0),icon+Vector2(0,5),icon+Vector2(7,0),icon+Vector2(8,-10)]),col,2)
+			draw_line(icon+Vector2(-8,-6),icon+Vector2(-12,-6),col,2)
+			draw_line(icon+Vector2(8,-6),icon+Vector2(12,-6),col,2)
+			draw_line(icon+Vector2(0,5),icon+Vector2(0,10),col,2)
+			draw_line(icon+Vector2(-6,10),icon+Vector2(6,10),col,2)
+		else:
+			draw_arc(icon,9,-PI*0.7,PI*0.9,16,col,2)
+			draw_line(icon+Vector2(-7,-6),icon+Vector2(-7,-12),col,2)
+			draw_line(icon+Vector2(-7,-6),icon+Vector2(-1,-6),col,2)
+		letters(item.text,Vector2(c.x+13,c.y),item.size,r.size.x-57,col)
+		return
 	match item.key:
 		"1x","2x","4x":
 			if item.key==str(speed)+"x": col=NEON
@@ -752,7 +767,7 @@ func _draw():
 		letters(label(board.result),Vector2(222,mid-340 if not board.stage else mid-295),40,400)
 		if not board.stage:
 			digits("%06d"%board.score,Vector2(222,mid-274),48,32,6)
-			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-123),19,385)
+			letters(label("best")+" "+str(cfg.best_v2),Vector2(222,mid-106),19,385)
 		if board.result=="loss" and ad_message!="":
 			letters(ad_message,Vector2(222,mid-90),14,380,NEON)
 		if not board.stage or board.result=="win":
