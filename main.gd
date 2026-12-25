@@ -554,7 +554,16 @@ func button_art(item,offset,col):
 					if i==cfg.hero: border(r,4,NEON if col.a==1 else col)
 					sprite(icon,dest,col)
 				else:
-					sprite(icon+"_shadow" if images.has(icon+"_shadow") else icon,dest,Color("363636"))
+					if i in REWARDS.values():
+						var shadow=images[icon+"_shadow"]
+						var step=shadow.get_height()/16.0
+						for band in 16:
+							var shift=[-5,4,0,0,0,0,0,0][(band+i*3)%8]
+							var top=round(dest.size.y*band/16.0)
+							var h=round(dest.size.y*(band+1)/16.0)-top
+							draw_texture_rect_region(shadow,Rect2(dest.position+Vector2(shift,top),Vector2(dest.size.x,h)),Rect2(0,step*band,shadow.get_width(),step),Color("363636"))
+					else:
+						sprite(icon,dest,Color("363636"))
 					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
 			else:
 				border(r,7 if r.size.x>300 or item.key in ["skin","shop"] else 5,col)
@@ -608,6 +617,11 @@ func draw_launcher():
 		box.position.x=maxf(box.position.x,cx+half+3)
 	else:
 		box.position.x=minf(box.position.x,cx-half-3-box.size.x)
+	# Keep the baseline out of transparent parts of the launcher sprite.
+	var left_end=maxf(Board.LEFT,box.position.x-3)
+	var right_start=minf(Board.RIGHT,box.end.x+3)
+	draw_rect(Rect2(Board.LEFT,bottom,left_end-Board.LEFT,5),WHITE)
+	draw_rect(Rect2(right_start,bottom,Board.RIGHT-right_start,5),WHITE)
 	multiplier(board.count,Vector2(cx,bottom+18),15,WHITE)
 	var src = Rect2(id * 160 + bounds.x, 0, box.size.x, box.size.y)
 	if box.position.x < x:
@@ -625,7 +639,6 @@ func gameplay():
 		var score = "%06d" % board.score
 		digits(score,Vector2(92,27),27,min(18,floor(132.0/score.length())-4),6)
 	draw_rect(Rect2(9,59,426,5),WHITE)
-	draw_rect(Rect2(13,bottom,418,5),WHITE)
 	draw_launcher()
 	var neon = PINK if ((not board.stage and board.turn>=12) or board.stage>=4) else NEON
 	for b in board.blocks:
