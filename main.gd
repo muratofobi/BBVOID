@@ -7,11 +7,11 @@ const PINK = Color("ff25d6")
 const WHITE = Color.WHITE
 const STEP = 1.0/120.0
 const Map = preload("res://void_map.gd")
-const HEROES = ["robot","moth","courier","diver","knight","hollow","cat","sylva"]
+const HEROES = ["void_walker","moth","courier","diver","knight","hollow","cat","sylva","robot"]
 const HERO_BACKS = preload("res://art/hero_backs.png")
 # Visible left edge and width in each 160 px cell, in HEROES order.
-const BACK_BOUNDS = [Vector2i(29,100),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
-	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95)]
+const BACK_BOUNDS = [Vector2i(44,71),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
+	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95),Vector2i(29,100)]
 const BALL_REWARDS = {3:"A1",8:"B2",13:"A3",18:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
@@ -59,7 +59,7 @@ var started_audio = false
 
 func _ready():
 	read_save()
-	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","lock"]:
+	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","void_walker","void_walker_side","lock"]:
 		images[key]=load("res://art/"+key+".png")
 	for key in ["diver","knight","ball_chest","logo","story_text","sylva","cat","hollow","coin","remains","starter","void_bundle","colors","gift"]:
 		images[key]=load("res://art/"+key+".png")

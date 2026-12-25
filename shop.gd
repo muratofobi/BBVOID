@@ -13,20 +13,22 @@ const PACKS = [
 	{title="VOID BUNDLE",art="void_bundle",sku="com.mcosoft.bbvoid.void",body=["100 REMAINS COINS","AND MAGIC CAT"]},
 	{title="COLOR BUNDLE",art="colors",cost=BUNDLE_COST,currency="remains",body=["UNLOCK EVERY COLOR FOR","ALL BALLS YOU OWN NOW","EXCLUDES FUTURE BALLS"]}
 ]
-const TITLES = ["E.C.H.O.","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA"]
+const TITLES = ["VOID WALKER","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA","E.C.H.O."]
 const STORIES = [
-	"Built to collect signals from distant worlds, E.C.H.O. still follows a message whose source disappeared long ago. Somewhere in the silence of the void, the robot hopes to hear its creator’s voice again…",
+	"When everything turned into the Void, he was the only one used to it, and the only one left standing…",
 	"Drawn to even the faintest light, Luma wandered into the void and lost the way home. The little moth now hopes that one of the scattered sparks will lead back to its family…",
 	"Relay was carrying one final letter when the path between worlds vanished. The Courier still searches the endless void for the recipient of that last letter…",
 	"Once a fearless explorer of the ocean’s deepest reaches, the Diver has now taken it upon himself to explore the silent depths of the void. Even as his lantern barely lights the way, he knows how to uncover fragments of forgotten worlds.",
 	"The Knight wears the remains of armor from a kingdom that disappeared into the void. The Knight is forever sworn to remain loyal to the kingdom and find its people again.",
 	"A wanderer with no memory of where he came from, Hollow follows the faint lights scattered across the void. With every step, he ventures into the darkness that leads to his hidden past…",
 	"Magic Cat travels through the void with a deck of mysterious cards and a trick for every situation. No one knows what is written on the next card, including the cat.",
-	"Sylva carries a bow carved from the last tree of a forgotten forest. She follows a trail of drifting leaves, hoping it will lead her home."
+	"Sylva carries a bow carved from the last tree of a forgotten forest. She follows a trail of drifting leaves, hoping it will lead her home.",
+	"Built to collect signals from distant worlds, E.C.H.O. still follows a message whose source disappeared long ago. Somewhere in the silence of the void, the robot hopes to hear its creator’s voice again…",
 ]
 const CHARACTERS = [
 	{title=TITLES[5],art="hollow",hero=5,cost=1600,currency="coin"},
 	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
+	{title=TITLES[8],art="robot",hero=8,cost=2400,currency="coin"},
 	{title=TITLES[7],art="sylva",hero=7,cost=2800,currency="coin"}
 ]
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
