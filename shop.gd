@@ -79,12 +79,12 @@ func open(g):
 	g.show_screen("shop")
 
 func profile(g,id):
-	product={title=TITLES[id],art=g.HEROES[id],hero=id}
+	product={title="???",hero=id} if g.story_locked(id) else {title=TITLES[id],art=g.HEROES[id],hero=id}
 	dialog=""
 	show_detail(g,true)
 
 func hidden_story(g):
-	return from_skin and product.has("hero") and product.hero in g.REWARDS.values() and product.hero not in g.cfg.heroes
+	return from_skin and product.has("hero") and g.story_locked(product.hero)
 
 func show_detail(g,skin):
 	from_skin=skin
@@ -706,23 +706,10 @@ func detail(g):
 		g.letters(lines[i],box.get_center()+Vector2(0,(i-(lines.size()-1)*0.5)*28),18,342)
 
 func mystery_detail(g):
-	var title=g.t("%s BALL")%g.t(NAMES[product.tint]) if product.has("skin") else product.title
-	g.letters(title,Vector2(201,47),26,320)
+	g.letters("???",Vector2(201,47),26,320)
 	g.draw_rect(Rect2(31,81,382,3),WHITE)
-	var key=product.art+"_shadow"
-	var texture=g.images[key]
-	var size=texture.get_size()
 	var y=round(g.height*0.564)
-	var scale_factor=minf(260.0/size.x,(y-150)/size.y)
-	var dest_size=(size*scale_factor).round()
-	var origin=Vector2(222-dest_size.x/2,round((y+84)/2)-dest_size.y/2)
-	for slice in range(0,int(size.y),3):
-		var height=mini(3,int(size.y)-slice)
-		var noise=sin(product.hero*14.1+slice*91.7+floor(mystery_clock*8)*12.6)
-		if noise < -0.5: continue
-		var dx=round(noise*20)
-		g.draw_texture_rect_region(texture,Rect2(origin+Vector2(dx,slice*scale_factor),Vector2(dest_size.x,height*scale_factor)),Rect2(0,slice,size.x,height),Color("555555"))
-	g.sprite("lock",Rect2(202,round((y+84)/2)-20,40,40))
+	g.sprite("lock",Rect2(192,round((y+84)/2)-34,60,68))
 	var box=text_box(g)
 	frame(g,box)
 	var symbols=["?? / ? ? / ??", "??? / ?? / ?", "? / ???? / ??", "?? / ? / ???"]

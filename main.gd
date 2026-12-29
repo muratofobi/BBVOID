@@ -249,6 +249,20 @@ func add(key,x,y,w,h,caption="",size=36,enabled=true):
 func row(key,y,caption="",size=36):
 	add(key,31,y-54,382,109,caption,size)
 
+func story_locked(id):
+	return id in REWARDS.values() and id not in cfg.heroes
+
+func character_order():
+	var owned=[]
+	var locked_shop=[]
+	for id in HEROES.size():
+		if id in cfg.heroes:
+			owned.append(id)
+		elif not story_locked(id):
+			locked_shop.append(id)
+	var locked_story=REWARDS.values().filter(story_locked)
+	return owned + locked_story + locked_shop
+
 func layout():
 	controls.clear()
 	var mid = round(height*0.5)
@@ -279,11 +293,12 @@ func layout():
 			var w=137 if hero_page else 96
 			var h=mini(174,floori((height-180)/4.0)) if hero_page else 96
 			var gap=7 if hero_page else 23
-			for i in (HEROES.size() if hero_page else skins.size()):
-				var per_row=mini(3,(HEROES.size() if hero_page else skins.size())-3*int(i/3.0))
+			var ids=character_order() if hero_page else range(skins.size())
+			for i in ids.size():
+				var per_row=mini(3,ids.size()-3*int(i/3.0))
 				var x=222+(i%3-(per_row-1)/2.0)*(w+gap)-w*0.5
 				var y=mid+39-2*(h+12)+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
-				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
+				add(("hero" if hero_page else "skinball")+str(ids[i]),x,y,w,h)
 		"rankings":
 			add("back",24,35,48,38)
 			add("global",20,124,197,60,"",22)
@@ -726,26 +741,22 @@ func button_art(item,offset,col):
 				return
 			if item.key.begins_with("hero"):
 				var i = int(item.key.trim_prefix("hero"))
+				c.y-=12
+				var caption=Vector2(c.x,r.end.y-16)
+				if story_locked(i):
+					letters("???",caption,13,120,col)
+					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
+					return
 				var icon=HEROES[i]
 				var size=images[icon].get_size()
-				c.y-=12
 				size=(size*minf(114.0/size.x,(r.size.y-44.0)/size.y)).round()
-				letters(shop.TITLES[i],Vector2(c.x,r.end.y-16),13,120,NEON if cfg.hero==i else col)
+				letters(shop.TITLES[i],caption,13,120,NEON if cfg.hero==i else col)
 				var dest=Rect2((c-size*0.5).round(),size)
 				if i in cfg.heroes:
 					if i==cfg.hero: border(r,4,NEON if col.a==1 else col)
 					sprite(icon,dest,col)
 				else:
-					if i in REWARDS.values():
-						var shadow=images[icon+"_shadow"]
-						var step=shadow.get_height()/16.0
-						for band in 16:
-							var shift=[-5,4,0,0,0,0,0,0][(band+i*3)%8]
-							var top=round(dest.size.y*band/16.0)
-							var h=round(dest.size.y*(band+1)/16.0)-top
-							draw_texture_rect_region(shadow,Rect2(dest.position+Vector2(shift,top),Vector2(dest.size.x,h)),Rect2(0,step*band,shadow.get_width(),step),Color("363636"))
-					else:
-						sprite(icon,dest,Color("363636"))
+					sprite(icon,dest,Color("363636"))
 					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
 			else:
 				border(r,7 if r.size.x>300 or item.key in ["skin","shop"] else 5,col)
