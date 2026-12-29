@@ -25,7 +25,7 @@ func load_art(g):
 	count = g.Board.STAGES.size()
 	var keys = ["tick","path_arrow","chest_open","chest_closed","chest_opening"]
 	for hero in g.HEROES:
-		if hero in ["cat","hollow","sylva","void_walker"]: continue
+		if hero in ["cat","hollow","sylva","void_walker","ando","knellkeeper"]: continue
 		for suffix in ["_idle","_move","_shadow"]: keys.append(hero+suffix)
 	for i in mini(count,20): keys.append("island_%02d"%(i+1))
 	for k in keys: g.images[k]=load("res://art/"+k+".png")
@@ -141,9 +141,9 @@ func hero_pos(n):
 	return point(n)+Vector2(-61 if point(n).x<222 else 61,34)
 
 func character(g,id,feet,h,moving=false):
-	if g.HEROES[id] in ["cat","hollow","sylva","void_walker"]:
+	if g.HEROES[id] in ["cat","hollow","sylva","void_walker","ando","knellkeeper"]:
 		var icon=g.HEROES[id]
-		if moving and icon=="void_walker": icon="void_walker_side"
+		if moving and icon in ["void_walker","ando","knellkeeper"]: icon+="_side"
 		var size=g.images[icon].get_size()
 		var w=round(h*size.x/size.y)
 		g.sprite(icon,Rect2(round(feet.x-w/2.0),feet.y-h,w,h))
@@ -162,7 +162,7 @@ func route(n,t):
 	var side=sign(b.x-a.x)
 	var from=a+Vector2(47*side,-8)
 	var to=b+Vector2(-49*side,86)
-	if n%5==0: from+=Vector2((42 if n%10==0 else 32)*side,-5)
+	if n%5==0 and n!=45: from+=Vector2((42 if n%10==0 else 32)*side,-5)
 	return from.bezier_interpolate(from+Vector2(29*side,0),to+Vector2(-12*side,22),to,t)
 
 func path(g,n,alpha):

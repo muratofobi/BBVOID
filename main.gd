@@ -8,11 +8,11 @@ const PINK = Color("ff25d6")
 const WHITE = Color.WHITE
 const STEP = 1.0/120.0
 const Map = preload("res://void_map.gd")
-const HEROES = ["void_walker","moth","courier","diver","knight","hollow","cat","sylva","robot"]
+const HEROES = ["void_walker","moth","courier","diver","knight","hollow","cat","sylva","robot","ando","knellkeeper"]
 const HERO_BACKS = preload("res://art/hero_backs.png")
 # Visible left edge and width in each 160 px cell, in HEROES order.
 const BACK_BOUNDS = [Vector2i(44,71),Vector2i(26,101),Vector2i(28,95),Vector2i(12,133),
-	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95),Vector2i(29,100)]
+	Vector2i(7,144),Vector2i(19,116),Vector2i(12,136),Vector2i(27,95),Vector2i(29,100),Vector2i(0,101),Vector2i(0,56)]
 const BALL_REWARDS = {5:"A1",15:"B2",25:"A3",35:"B4"}
 var skins = ["plain"] + BALL_REWARDS.values()
 var ranks = preload("res://game_center.gd").new()
@@ -22,7 +22,7 @@ var settled = true
 var earned = 0
 var pending_clear = 0
 var previous_best = 0
-const REWARDS = {10:1,20:2,30:3,40:4}
+const REWARDS = {10:1,20:2,30:3,40:4,50:9}
 var reviving=false
 var credited=0
 var ad_message=""
@@ -67,7 +67,7 @@ func _ready():
 	read_save()
 	for key in ["back","gear","pause","flag","play","letters","digits","triangle","orb","ball","block","plus_one","moth","courier","robot","void_walker","void_walker_side","lock"]:
 		images[key]=load("res://art/"+key+".png")
-	for key in ["diver","knight","ball_chest","logo","story_text","sylva","cat","hollow","coin","remains","starter","void_bundle","colors","gift"]:
+	for key in ["ando_side","knellkeeper_side","ando","ando_shadow","knellkeeper","diver","knight","ball_chest","logo","story_text","sylva","cat","hollow","coin","remains","starter","void_bundle","colors","gift"]:
 		images[key]=load("res://art/"+key+".png")
 	for pattern in BALL_REWARDS.values():
 		images[pattern]=load("res://art/ball_"+pattern+".png")
@@ -129,6 +129,10 @@ func read_save():
 		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
 			if part not in cfg.parts: cfg.parts.append(part)
 	var changed=seed_balls or file.get_value("local","version",1)<7
+	if 40 in cfg.completed and cfg.unlocked<=40:
+		cfg.unlocked=41
+		if 9 not in cfg.parts: cfg.parts.append(9)
+		changed=true
 	if not cfg.skill_levels is Dictionary:
 		cfg.skill_levels={}
 		changed=true
@@ -241,12 +245,12 @@ func layout():
 		"character","ball":
 			var hero_page=screen=="character"
 			var w=137 if hero_page else 96
-			var h=174 if hero_page else 96
+			var h=mini(174,floori((height-180)/4.0)) if hero_page else 96
 			var gap=7 if hero_page else 23
 			for i in (HEROES.size() if hero_page else skins.size()):
 				var per_row=mini(3,(HEROES.size() if hero_page else skins.size())-3*int(i/3.0))
 				var x=222+(i%3-(per_row-1)/2.0)*(w+gap)-w*0.5
-				var y=mid-274+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
+				var y=mid+39-2*(h+12)+int(i/3.0)*(h+12) if hero_page else mid-(h+12 if i<3 else -12)
 				add(("hero" if hero_page else "skinball")+str(i),x,y,w,h)
 		"rankings":
 			add("back",24,35,48,38)
@@ -399,7 +403,7 @@ func activate(k):
 				var skin=skins[int(k.right(1))]
 				shop.open_color(self,skin)
 			elif k.begins_with("hero"):
-				shop.profile(self,k.right(1).to_int())
+				shop.profile(self,k.trim_prefix("hero").to_int())
 			elif k.ends_with("+") or k.ends_with("-"):
 				var key=k.left(-1)
 				var amount = cfg[key]+(1 if k.ends_with("+") else -1)
@@ -566,6 +570,10 @@ func letters(txt,center,h,maxw,col=WHITE):
 	var start = center.x-advance*(txt.length()-0.18)*0.5
 	for i in txt.length():
 		var idx = FONT.find(txt[i])
+		if txt[i]=="Ó":
+			idx=FONT.find("O")
+			var accent=Vector2(round(start+(i+0.4)*advance),round(center.y-h*0.61))
+			draw_line(accent,accent+Vector2(round(advance*0.23),-ceil(h*0.14)),col,maxf(1,round(h*0.1)))
 		if txt[i]==".":
 			var side=ceil(h*0.18)
 			draw_rect(Rect2(round(start+(i+0.4)*advance-side*0.5),round(center.y+0.5*h-side),side,side),col)
@@ -644,11 +652,11 @@ func button_art(item,offset,col):
 				letters(item.text,c,item.size,r.size.x-28,col)
 				return
 			if item.key.begins_with("hero"):
-				var i = int(item.key.right(1))
+				var i = int(item.key.trim_prefix("hero"))
 				var icon=HEROES[i]
 				var size=images[icon].get_size()
 				c.y-=12
-				size=(size*minf(114.0/size.x,130.0/size.y)).round()
+				size=(size*minf(114.0/size.x,(r.size.y-44.0)/size.y)).round()
 				letters(shop.TITLES[i],Vector2(c.x,r.end.y-16),13,120,NEON if cfg.hero==i else col)
 				var dest=Rect2((c-size*0.5).round(),size)
 				if i in cfg.heroes:

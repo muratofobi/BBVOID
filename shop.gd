@@ -15,7 +15,7 @@ const PACKS = [
 	{title="VOID BUNDLE",art="void_bundle",sku="com.mcosoft.bbvoid.void",body=["100 REMAINS COINS","AND MAGIC CAT"]},
 	{title="COLOR BUNDLE",art="colors",cost=BUNDLE_COST,currency="remains",body=["UNLOCK EVERY COLOR FOR","ALL BALLS YOU OWN NOW","EXCLUDES FUTURE BALLS"]}
 ]
-const TITLES = ["VOID WALKER","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA","E.C.H.O."]
+const TITLES = ["VOID WALKER","LUMA","RELAY","THE DIVER","THE KNIGHT","HOLLOW","MAGIC CAT","SYLVA","E.C.H.O.","ANDO LÓMEN","KNELLKEEPER"]
 const STORIES = [
 	"When everything turned into the Void, he was the only one used to it, and the only one left standing…",
 	"Drawn to even the faintest light, Luma wandered into the void and lost the way home. The little moth now hopes that one of the scattered sparks will lead back to its family…",
@@ -26,12 +26,15 @@ const STORIES = [
 	"Magic Cat travels through the void with a deck of mysterious cards and a trick for every situation. No one knows what is written on the next card, including the cat.",
 	"Sylva carries a bow carved from the last tree of a forgotten forest. She follows a trail of drifting leaves, hoping it will lead her home.",
 	"Built to collect signals from distant worlds, E.C.H.O. still follows a message whose source disappeared long ago. Somewhere in the silence of the void, the robot hopes to hear its creator’s voice again…",
+	"When the Void consumed everything, millions sacrificed their lives to protect Ando Lómen, the gateway between universes. Though they partially succeeded, even Ando Lómen no longer remembers where the passage leads…",
+	"One of many disciples who have devoted their lives to tolling the sacred bell for every soul claimed by the Void…",
 ]
 const CHARACTERS = [
 	{title=TITLES[5],art="hollow",hero=5,cost=1600,currency="coin"},
 	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
 	{title=TITLES[8],art="robot",hero=8,cost=2400,currency="coin"},
-	{title=TITLES[7],art="sylva",hero=7,cost=2800,currency="coin"}
+	{title=TITLES[7],art="sylva",hero=7,cost=2800,currency="coin"},
+	{title=TITLES[10],art="knellkeeper",hero=10,cost=3000,remains_cost=30,currency="coin"}
 ]
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
 const PAGE_WIDTH = 400
@@ -121,6 +124,9 @@ func story(g,box):
 		if y+18>box.position.y+16 and y<box.end.y-16:
 			for ch in line:
 				var idx=GLYPHS.find(ch)
+				if ch=="ó":
+					idx=GLYPHS.find("o")
+					g.draw_line(Vector2(x+4,y+4),Vector2(x+7,y+1),WHITE,2)
 				if idx>=0:
 					g.draw_texture_rect_region(g.images.story_text,Rect2(x,y,10,18),Rect2(idx*6,0,5,9))
 				x+=12
@@ -197,8 +203,18 @@ func popup(g,title,body):
 	g.layout()
 	g.queue_redraw()
 
-func buy(g,confirmed=false):
-	var p=product
+var pending_remains=false
+
+func hero_offer(p,use_remains):
+	if not use_remains: return p
+	var offer=p.duplicate()
+	offer.currency="remains"
+	offer.cost=p.get("remains_cost",roundi(p.cost*0.1))
+	return offer
+
+func buy(g,confirmed=false,use_remains=false):
+	if not confirmed: pending_remains=use_remains and product.has("hero")
+	var p=hero_offer(product,pending_remains)
 	if from_skin or g.screen!="detail" or dialog!=("ARE YOU SURE?" if confirmed else ""): return
 	if status(g.cfg,p)!="":
 		if confirmed: popup(g,"","")
@@ -277,6 +293,7 @@ func activate(g,k):
 		g.cfg.hero=product.hero
 		g.save()
 		g.show_screen("character")
+	elif k=="buy_remains": buy(g,false,true)
 	elif k=="buy": buy(g)
 	elif k=="daily": daily(g)
 	elif k=="ad": watch(g)
@@ -420,6 +437,9 @@ func layout(g):
 					if id in g.REWARDS.values():
 						caption="UNLOCK AT LEVEL "+str(g.REWARDS.find_key(id))
 				g.add("wear",34,g.height-111,376,78,caption,24,id in g.cfg.heroes)
+			elif product.has("hero") and status(g.cfg,product)=="":
+				g.add("buy",34,g.height-111,181,78)
+				g.add("buy_remains",229,g.height-111,181,78)
 			else:
 				g.add("buy",34,g.height-111,376,78,"",30,status(g.cfg,product)=="")
 		"color":
@@ -480,7 +500,7 @@ func price(g,p,r,col,large=false):
 		while size_px>9 and font.get_string_size(amount,HORIZONTAL_ALIGNMENT_LEFT,-1,size_px).x>r.size.x-4: size_px-=1
 		g.draw_string(font,Vector2(r.position.x,c.y+size_px*0.34),amount,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,size_px,col)
 		return
-	var h=31 if large else (13 if r.size.x<120 else 16)
+	var h=31 if large else (11 if r.size.x<70 else (13 if r.size.x<120 else 16))
 	var size=round(h*1.35)
 	var gap=round(h*0.36)
 	var w=round(h*0.7)
@@ -522,7 +542,12 @@ func button(g,item,r,col):
 		art(g,p.art,Vector2(c.x,y+art_y+h/2),r.size.x-20,h,PALETTE[p.get("tint",6)])
 		var bar=Rect2(r.position.x+8,r.end.y-(35 if n==1 else 28),r.size.x-16,27 if n==1 else 21)
 		frame(g,bar,col,2,false)
-		price(g,p,bar,col)
+		if n==1 and status(g.cfg,p)=="":
+			var half=bar.size.x/2
+			for j in 2:
+				price(g,hero_offer(p,j==1),Rect2(bar.position+Vector2(half*j,0),Vector2(half,bar.size.y)),col)
+			g.draw_rect(Rect2(c.x-1,bar.position.y+5,2,17),col)
+		else: price(g,p,bar,col)
 	elif k.begins_with("shade"):
 		var i=int(k.right(1))
 		art(g,"ball" if pattern=="plain" else pattern,c,68,68,PALETTE[i])
@@ -541,6 +566,12 @@ func button(g,item,r,col):
 		g.letters("UPGRADE",c-Vector2(74,0),24,160,col)
 		art(g,"coin",c+Vector2(43,0),30,30)
 		g.digits(value,c+Vector2(106,0),24,17,3,col)
+	elif k in ["buy","buy_remains"] and product.has("hero") and item.enabled:
+		g.letters("BUY",c-Vector2(0,17),17,120,col)
+		var offer=hero_offer(product,k=="buy_remains")
+		var width=str(offer.cost).length()*16
+		art(g,offer.currency,c+Vector2(-width*0.5-4,12),27,27)
+		g.digits(offer.cost,c+Vector2(17,12),21,14,2,col)
 	elif k=="buy": price(g,product,r,col,true)
 	elif k=="daily":
 		g.sprite("gift",Rect2(r.position+Vector2(24,17),Vector2(34,34)),col)
