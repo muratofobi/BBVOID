@@ -3,6 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${BUILD_NUMBER:?Missing Codemagic build number}"
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]
+# Read-only preflight in Codemagic. Do not override the automatic build number.
+app_id=$(app-store-connect apps list --bundle-id-identifier com.mcosoft.bbvoid --json |
+    python3 -c 'import json,sys
+apps = [a["id"] for a in json.load(sys.stdin) if a["attributes"]["bundleId"] == "com.mcosoft.bbvoid"]
+if len(apps) != 1: sys.exit("Cannot identify BBVOID in App Store Connect")
+print(apps[0])')
+previous=$(app-store-connect get-latest-app-store-build-number "$app_id" --platform IOS --all-versions)
+[[ "$previous" =~ ^[0-9]+$ ]] || { echo "Cannot verify the previous App Store build"; exit 1; }
+(( 10#$BUILD_NUMBER > 10#$previous )) || { echo "Build $BUILD_NUMBER must exceed $previous"; exit 1; }
+echo "BBVOID build $BUILD_NUMBER exceeds App Store build $previous"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 team=""
@@ -56,7 +66,7 @@ custom_template/debug="$templates/ios.zip"
 custom_template/release="$templates/ios.zip"
 application/app_store_team_id="$team"
 application/bundle_identifier="com.mcosoft.bbvoid"
-application/short_version="1.0"
+application/short_version="1.1"
 application/version="$BUILD_NUMBER"
 application/export_project_only=true
 entitlements/game_center=true
@@ -86,6 +96,9 @@ if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
     gem install --user-install xcodeproj -v 1.27.0 --no-document
 fi
 ruby ios/source/commerce.rb "$work/ios"
-/usr/libexec/PlistBuddy -c "Add :GADApplicationIdentifier string ca-app-pub-3940256099942544~1458002511" "$work/ios/BBVOID/BBVOID-Info.plist"
+/usr/libexec/PlistBuddy -c "Add :GADApplicationIdentifier string ca-app-pub-3559284909002201~7419656446" "$work/ios/BBVOID/BBVOID-Info.plist"
+plist="$work/ios/BBVOID/BBVOID-Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.1" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
 mkdir -p "$CM_BUILD_DIR/build"
 mv "$work/ios" "$CM_BUILD_DIR/build/ios"

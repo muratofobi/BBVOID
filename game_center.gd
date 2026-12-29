@@ -151,13 +151,13 @@ func trophy(g,x,y,scale,col):
 
 func username(g,value,center,width,h,left=false):
 	var text=String(value).replace("\n"," ").replace("\r"," ")
-	var glyphs=text.to_upper()
+	var glyphs=g.Local.upper(g.cfg.language,text)
 	var supported=glyphs.length()<=floor(width/10.0)
 	for ch in glyphs:
-		if ch!=" " and ch!="." and not g.FONT.contains(ch): supported=false
+		if ch!=" " and ch!="." and not g.FONT.contains(ch) and ch not in g.Local.BASE: supported=false
 	if supported:
 		if left: center.x+=minf(width,(glyphs.length()-0.18)*h*0.95)*0.5
-		g.letters(glyphs,center,h,width)
+		g.pixel_letters(glyphs,center,h,width)
 		return
 	# Preserve Game Center aliases outside the atlas, including mixed scripts.
 	var font=ThemeDB.fallback_font

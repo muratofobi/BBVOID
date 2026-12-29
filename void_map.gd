@@ -52,7 +52,7 @@ func enter(g,level):
 	resize(g)
 	if level:
 		camera=focus(level)
-		phase="chest" if (g.REWARDS.has(level) or g.BALL_REWARDS.has(level)) else "path"
+		phase="chest" if (g.REWARDS.has(level) or g.BALL_REWARDS.has(level) or level==g.COLOR_STAGE) else "path"
 
 func advance(g):
 	timer=0.0
@@ -182,8 +182,18 @@ func path(g,n,alpha):
 	g.sprite("path_arrow",Rect2(-10,-8,19,16),CYAN if progress>0.94 else Color(1,1,1,alpha))
 	g.draw_set_transform(Vector2.ZERO)
 
+func color_prize(g,center,size):
+	var key=g.cfg.reward45
+	var box=Rect2(center-Vector2.ONE*size/2,Vector2.ONE*size)
+	if key=="coin":
+		g.sprite("coin",box)
+	else:
+		var skin=key.get_slice(":",0)
+		var tint=int(key.get_slice(":",1))
+		g.sprite("ball" if skin=="plain" else skin,box,g.shop.PALETTE[tint])
+
 func chest(g,n,c):
-	var small=g.BALL_REWARDS.has(n)
+	var small=g.BALL_REWARDS.has(n) or n==g.COLOR_STAGE
 	var loc=c+Vector2(62 if c.x<222 else -62,20 if small else 13)
 	var opening=n==cleared and phase=="chest"
 	var claimed=n in g.cfg.claimed and not opening
@@ -205,7 +215,8 @@ func chest(g,n,c):
 				var p=loc+v*(15+u*(45+j%4*10))+Vector2(0,u*u*24)
 				g.draw_rect(Rect2(p.round(),Vector2(4,4)),Color(CYAN,1-u))
 			var rise=loc-Vector2(0,43*smoothstep(0,1,u))
-			if small: g.sprite(g.BALL_REWARDS[n],Rect2(rise-Vector2(10,10),Vector2(20,20)))
+			if n==g.COLOR_STAGE: color_prize(g,rise,20)
+			elif small: g.sprite(g.BALL_REWARDS[n],Rect2(rise-Vector2(10,10),Vector2(20,20)))
 			else: character(g,g.REWARDS[n],rise,round(64*smoothstep(0,0.55,u)))
 	elif small: return
 	elif claimed:
@@ -243,7 +254,7 @@ func island(g,n,fade):
 					g.draw_texture_rect_region(g.images.digits,Rect2(start+Vector2(13+i*21,0),Vector2(19,3)),Rect2(index*10,(y-18)*13.0/28,9,1.4),tint)
 		g.draw_rect(Rect2(c+Vector2(14,-46),Vector2(29,31)),Color.BLACK)
 		g.sprite("lock",Rect2(c+Vector2(18,-43),Vector2(22,25)),Color("c4c4c4"))
-		if g.REWARDS.has(n) or g.BALL_REWARDS.has(n): chest(g,n,c)
+		if g.REWARDS.has(n) or g.BALL_REWARDS.has(n) or n==g.COLOR_STAGE: chest(g,n,c)
 		return
 	g.sprite(name,box)
 	if n>g.PART_SIZE:
@@ -268,7 +279,7 @@ func island(g,n,fade):
 	elif not lit:
 		g.draw_rect(Rect2(c+Vector2(18,-42),Vector2(22,26)),Color.BLACK)
 		g.sprite("lock",Rect2(c+Vector2(21,-39),Vector2(17,20)),ink)
-	if g.REWARDS.has(n) or g.BALL_REWARDS.has(n): chest(g,n,c)
+	if g.REWARDS.has(n) or g.BALL_REWARDS.has(n) or n==g.COLOR_STAGE: chest(g,n,c)
 
 func shift(n,y,fade):
 	var noise=sin(n*14.1+y*91.7+floor(clock*8.0)*12.6)
@@ -308,6 +319,20 @@ func paint(g):
 		var box=Rect2(24,mid-289,396,578)
 		g.draw_rect(box,Color.BLACK)
 		g.border(box,5,Color.WHITE)
+		if cleared==g.COLOR_STAGE:
+			var key=g.cfg.reward45
+			var coins=key=="coin"
+			g.letters("REWARD" if coins else "NEW BALL COLOR",Vector2(222,mid-222),26,350)
+			color_prize(g,Vector2(222,mid-99),118)
+			if coins:
+				g.letters("+%d "%g.shop.COLOR_COST+g.t("COINS"),Vector2(222,mid+8),25,340)
+				g.letters("ALL COLORS OWNED",Vector2(222,mid+53),18,336)
+			else:
+				var skin=key.get_slice(":",0)
+				var tint=int(key.get_slice(":",1))
+				g.letters("NORMAL BALL" if skin=="plain" else g.Skills.NAMES[skin],Vector2(222,mid+6),21,340)
+				g.letters(g.shop.NAMES[tint],Vector2(222,mid+51),22,320,g.shop.PALETTE[tint])
+			return
 		var small=g.BALL_REWARDS.has(cleared)
 		g.letters("NEW BALL" if small else "NEW CHARACTER",Vector2(222,mid-232),27,348)
 		g.letters("UNLOCKED!",Vector2(222,mid-192),29,320)

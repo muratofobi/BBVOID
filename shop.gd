@@ -92,7 +92,8 @@ func show_detail(g,skin):
 	text_lines.clear()
 	if product.has("hero") and not hidden_story(g):
 		var line=""
-		for word in STORIES[product.hero].split(" "):
+		var story_text=g.Local.story(g.cfg.language,product.art,STORIES[product.hero])
+		for word in story_text.split(" "):
 			if line.length()+1+word.length()>28:
 				text_lines.append(line)
 				line=""
@@ -123,11 +124,14 @@ func story(g,box):
 		var x=222-line.length()*6
 		if y+18>box.position.y+16 and y<box.end.y-16:
 			for ch in line:
-				var idx=GLYPHS.find(ch)
+				var idx=GLYPHS.find(g.Local.BASE.get(ch,ch))
+				if ch in g.Local.BASE: g.Local.mark(g,ch,x,y,10,14,WHITE,true)
 				if ch=="ó":
 					idx=GLYPHS.find("o")
 					g.draw_line(Vector2(x+4,y+4),Vector2(x+7,y+1),WHITE,2)
-				if idx>=0:
+				if ch=="ı":
+					g.draw_texture_rect_region(g.images.story_text,Rect2(x,y+4,10,14),Rect2(idx*6,2,5,7))
+				elif idx>=0:
 					g.draw_texture_rect_region(g.images.story_text,Rect2(x,y,10,18),Rect2(idx*6,0,5,9))
 				x+=12
 		y+=22
@@ -152,11 +156,11 @@ func upgrade(g,confirm=false):
 		popup(g,"","")
 		return
 	if g.cfg.coin<price:
-		popup(g,"NOT ENOUGH FUNDS","YOU NEED %d COINS"%price)
+		popup(g,"NOT ENOUGH FUNDS",g.t("YOU NEED %d COINS")%price)
 		return
 	if not confirm:
 		offered_level=lv
-		popup(g,"UPGRADE?","SPEND %d COINS FOR LV %d?"%[price,lv+1])
+		popup(g,"UPGRADE?",g.t("SPEND %d COINS FOR LV %d?")%[price,lv+1])
 		return
 	offered_level=-1
 	var previous=g.cfg.skill_levels.duplicate()
@@ -169,7 +173,7 @@ func upgrade(g,confirm=false):
 		g.save_data.set_value("local","skill_levels",previous)
 		popup(g,"SAVE FAILED","NO COINS SPENT")
 		return
-	popup(g,"UPGRADED",Skills.NAMES[pattern]+"   LV "+str(lv+1))
+	popup(g,"UPGRADED",g.t(Skills.NAMES[pattern])+"   "+g.t("LV")+" "+str(lv+1))
 
 func available(cfg,skin,i):
 	return skin in cfg.balls and (i==6 or (i>=0 and i<6 and skin+":"+str(i) in cfg.colors))
@@ -223,12 +227,12 @@ func buy(g,confirmed=false,use_remains=false):
 		g.commerce.request(g,p.sku)
 		return
 	var balance=g.cfg[p.currency]
-	var amount=str(p.cost)+(" COINS" if p.currency=="coin" else " REMAINS COINS")
+	var amount=g.t("%d COINS" if p.currency=="coin" else "%d REMAINS COINS")%p.cost
 	if p.cost>balance:
-		popup(g,"NOT ENOUGH FUNDS","YOU NEED "+amount)
+		popup(g,"NOT ENOUGH FUNDS",g.t("YOU NEED %s")%amount)
 		return
 	if not confirmed and 10*p.cost>=7*balance:
-		popup(g,"ARE YOU SURE?","SPEND "+amount+"?")
+		popup(g,"ARE YOU SURE?",g.t("SPEND %s?")%amount)
 		return
 	g.cfg[p.currency]-=p.cost
 	if p.has("hero"): g.cfg.heroes.append(p.hero)
@@ -244,7 +248,7 @@ func daily(g):
 	g.cfg.coin+=DAILY_COIN
 	g.cfg.remains+=DAILY_REMAINS
 	g.save()
-	popup(g,"CLAIMED","+%d COINS  +%d REMAINS COINS"%[DAILY_COIN,DAILY_REMAINS])
+	popup(g,"CLAIMED",g.t("+%d COINS  +%d REMAINS COINS")%[DAILY_COIN,DAILY_REMAINS])
 
 # The provider receives one callback for its verified reward event and one
 # for dismissal without reward, failure or unavailability.
@@ -274,7 +278,7 @@ func ad_event(g,id,reward):
 		g.cfg.ads_watched+=1
 		g.cfg.remains+=AD_REMAINS
 		g.save()
-		if g.screen=="shop": popup(g,"CLAIMED","+%d REMAINS COINS"%AD_REMAINS)
+		if g.screen=="shop": popup(g,"CLAIMED",g.t("+%d REMAINS COINS")%AD_REMAINS)
 	elif g.screen=="shop": popup(g,"AD UNAVAILABLE","NO REWARD GRANTED")
 
 func activate(g,k):
@@ -435,7 +439,7 @@ func layout(g):
 				if id not in g.cfg.heroes:
 					caption="AVAILABLE IN SHOP"
 					if id in g.REWARDS.values():
-						caption="UNLOCK AT LEVEL "+str(g.REWARDS.find_key(id))
+						caption=g.t("UNLOCK AT LEVEL %d")%g.REWARDS.find_key(id)
 				g.add("wear",34,g.height-111,376,78,caption,24,id in g.cfg.heroes)
 			elif product.has("hero") and status(g.cfg,product)=="":
 				g.add("buy",34,g.height-111,181,78)
@@ -447,13 +451,13 @@ func layout(g):
 			for i in 7:
 				var x=222+(i-1.5)*106 if i<4 else 222+(i-5)*114
 				g.add("shade"+str(i),x-48,mid-30+(117 if i>3 else 0),96,96)
-			g.add("skill",22,g.height-104,198,69,"SKILL INFO",21)
+			g.add("skill",22,g.height-104,198,69,"SKILL INFO",18 if g.cfg.language=="tr" else 21)
 			g.add("apply",232,g.height-104,190,69,"EQUIP",26,available(g.cfg,pattern,preview))
 		"skill":
 			g.add("back",13,33,123,41)
 			var lv=Skills.level(g.cfg,pattern)
 			var owned=pattern in g.cfg.balls
-			var caption="MAX LEVEL" if owned else "UNLOCK AT LEVEL %d"%g.BALL_REWARDS.find_key(pattern)
+			var caption="MAX LEVEL" if owned else g.t("UNLOCK AT LEVEL %d")%g.BALL_REWARDS.find_key(pattern)
 			g.add("upgrade",22,g.height-104,400,69,caption,22,owned and lv<Skills.MAX_LEVEL)
 
 func frame(g,r,col=WHITE,k=3,ornate=true):
@@ -495,7 +499,7 @@ func price(g,p,r,col,large=false):
 		return
 	if p.has("sku"):
 		var font=ThemeDB.fallback_font
-		var amount=("BUY  " if large else "")+commerce.prices[p.sku]
+		var amount=(g.t("BUY")+"  " if large else "")+commerce.prices[p.sku]
 		var size_px=28 if large else 15
 		while size_px>9 and font.get_string_size(amount,HORIZONTAL_ALIGNMENT_LEFT,-1,size_px).x>r.size.x-4: size_px-=1
 		g.draw_string(font,Vector2(r.position.x,c.y+size_px*0.34),amount,HORIZONTAL_ALIGNMENT_CENTER,r.size.x,size_px,col)
@@ -609,7 +613,7 @@ func skill_info(g):
 	g.letters(Skills.NAMES[pattern],Vector2(222,mid-277),28,386)
 	art(g,"ball" if pattern=="plain" else pattern,Vector2(222,mid-176),114,114,PALETTE[preview])
 	if not known: art(g,"lock",Vector2(272,mid-137),30,34)
-	g.letters("LEVEL %d OF %d"%[lv,Skills.MAX_LEVEL],Vector2(222,mid-84),18,350)
+	g.letters(g.t("LEVEL %d OF %d")%[lv,Skills.MAX_LEVEL],Vector2(222,mid-84),18,350)
 	for i in Skills.MAX_LEVEL:
 		var bar=Rect2(44+i*18,mid-58,14,13)
 		if i<lv: g.draw_rect(bar,g.NEON)
@@ -618,11 +622,11 @@ func skill_info(g):
 		g.letters(Skills.INFO[pattern][i],Vector2(222,mid-9+i*25),16,378)
 	frame(g,Rect2(22,mid+51,400,196))
 	g.letters("CURRENT",Vector2(222,mid+80),16,334,g.NEON)
-	g.letters(Skills.description(pattern,lv),Vector2(222,mid+114),20,356)
+	g.letters(Skills.description(pattern,lv,g.cfg.language),Vector2(222,mid+114),20,356)
 	g.draw_rect(Rect2(48,mid+147,348,2),WHITE)
 	if lv<Skills.MAX_LEVEL:
 		g.letters("NEXT LEVEL",Vector2(222,mid+177),16,334)
-		g.letters(Skills.description(pattern,lv+1),Vector2(222,mid+212),20,356)
+		g.letters(Skills.description(pattern,lv+1,g.cfg.language),Vector2(222,mid+212),20,356)
 	else:
 		g.letters("MAX LEVEL",Vector2(222,mid+197),22,334,g.NEON)
 
@@ -675,7 +679,7 @@ func paint(g):
 			frame(g,Rect2(22,y-26,400,52))
 			art(g,"lock",Vector2(55,y),23,27)
 			var text=g.hint if g.hint_time>0 else "BUY OR DISCOVER LOCKED COLORS"
-			if pattern not in g.cfg.balls: text="CLEAR LEVEL %d TO UNLOCK THIS BALL"%g.BALL_REWARDS.find_key(pattern)
+			if pattern not in g.cfg.balls: text=g.t("CLEAR LEVEL %d TO UNLOCK THIS BALL")%g.BALL_REWARDS.find_key(pattern)
 			g.letters(text,Vector2(239,y),15,325)
 
 func detail(g):
@@ -683,7 +687,8 @@ func detail(g):
 	if hidden_story(g):
 		mystery_detail(g)
 		return
-	g.letters(product.title,Vector2(201,47),26,320)
+	var title=g.t("%s BALL")%g.t(NAMES[product.tint]) if product.has("skin") else product.title
+	g.letters(title,Vector2(201,47),26,320)
 	g.draw_rect(Rect2(31,81,382,3),WHITE)
 	var y=round(g.height*0.564)
 	art(g,product.art,Vector2(222,round((y+84)/2)),332,y-126,PALETTE[product.get("tint",6)])
@@ -694,13 +699,15 @@ func detail(g):
 		return
 	frame(g,box)
 	var lines=product.body
+	if product.has("skin"): lines=[g.t("UNLOCK %s FOR")%g.t(NAMES[product.tint]),"THIS BALL PATTERN ONLY"]
 	if status(g.cfg,product)=="LOCKED":
-		lines=["CLEAR STORY LEVEL %d"%g.BALL_REWARDS.find_key(product.skin),"TO DISCOVER THIS BALL","THEN BUY THIS COLOR"]
+		lines=[g.t("CLEAR STORY LEVEL %d")%g.BALL_REWARDS.find_key(product.skin),"TO DISCOVER THIS BALL","THEN BUY THIS COLOR"]
 	for i in lines.size():
 		g.letters(lines[i],box.get_center()+Vector2(0,(i-(lines.size()-1)*0.5)*28),18,342)
 
 func mystery_detail(g):
-	g.letters(product.title,Vector2(201,47),26,320)
+	var title=g.t("%s BALL")%g.t(NAMES[product.tint]) if product.has("skin") else product.title
+	g.letters(title,Vector2(201,47),26,320)
 	g.draw_rect(Rect2(31,81,382,3),WHITE)
 	var key=product.art+"_shadow"
 	var texture=g.images[key]

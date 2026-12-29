@@ -5,6 +5,10 @@ target = project.targets.find { |t| t.product_type == 'com.apple.product-type.ap
 file = project.main_group.new_file('Commerce.swift')
 target.source_build_phase.add_file_reference(file)
 target.build_configurations.each do |config|
+  if config.name == 'Debug'
+    flags = config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] || '$(inherited)'
+    config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = [*flags, 'DEBUG'].join(' ')
+  end
   config.build_settings['SWIFT_VERSION'] = '5.0'
   config.build_settings['ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES'] = 'YES'
   config.build_settings['CLANG_ENABLE_MODULES'] = 'YES'

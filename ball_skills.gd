@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Local = preload("res://locale.gd")
 const MAX_LEVEL = 20
 const COST_PER_LEVEL = 100
 const NAMES = {
@@ -37,13 +38,17 @@ static func effect(pattern,lv):
 			stats.duplicate_chance=50*lv
 	return stats
 
-static func description(pattern,lv):
-	if lv==0: return "NO BONUS"
+static func description(pattern,lv,language="en"):
+	if lv==0: return Local.text(language,"NO BONUS")
 	var stats=effect(pattern,lv)
 	match pattern:
-		"plain": return str(1.0+stats.growth/100.0)+"X SIZE"
-		"A1": return "%d%% CHANCE   %d DAMAGE"%[int(stats.chain_chance/100.0),stats.damage]
-		"A3": return "+%d AIM DOTS"%stats.dots
-		"B2": return "+%d%% SPEED"%stats.velocity
-		"B4": return "%s%% CHANCE   +1 BALL"%str(stats.duplicate_chance/100.0)
+		"plain": return Local.text(language,"%sX SIZE")%decimal(1.0+stats.growth/100.0,language)
+		"A1": return Local.text(language,"%d%% CHANCE   %d DAMAGE")%[int(stats.chain_chance/100.0),stats.damage]
+		"A3": return Local.text(language,"+%d AIM DOTS")%stats.dots
+		"B2": return Local.text(language,"+%d%% SPEED")%stats.velocity
+		"B4": return Local.text(language,"%s%% CHANCE   +1 BALL")%decimal(stats.duplicate_chance/100.0,language)
 	return ""
+
+static func decimal(number,language):
+	if language=="tr" and number==int(number): return str(int(number))
+	return str(number).replace(".",",") if language=="tr" else str(number)

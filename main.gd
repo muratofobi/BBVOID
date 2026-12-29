@@ -1,6 +1,8 @@
 extends Node2D
 
 const Skills = preload("res://ball_skills.gd")
+const Local = preload("res://locale.gd")
+const COLOR_STAGE = 45
 const Board = preload("res://board.gd")
 const FONT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!0123456789-+:%"
 const NEON = Color("00f6fa")
@@ -34,7 +36,7 @@ const TEXT = {
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
 var restore_after_login = false
-var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=7,skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=8,language="en",reward45="",skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -128,7 +130,13 @@ func read_save():
 			cfg.unlocked=maxi(cfg.unlocked,mini(level+1,Board.STAGES.size()))
 		for part in range(1,ceili(cfg.unlocked/float(PART_SIZE))+1):
 			if part not in cfg.parts: cfg.parts.append(part)
-	var changed=seed_balls or file.get_value("local","version",1)<7
+	var changed=seed_balls or file.get_value("local","version",1)<8
+	if cfg.language not in ["en","tr"]:
+		cfg.language="en"
+		changed=true
+	if COLOR_STAGE in cfg.completed and cfg.reward45=="":
+		grant_color()
+		changed=true
 	if 40 in cfg.completed and cfg.unlocked<=40:
 		cfg.unlocked=41
 		if 9 not in cfg.parts: cfg.parts.append(9)
@@ -142,13 +150,16 @@ func read_save():
 			cfg.skill_levels[id]=lv
 			changed=true
 	if changed:
-		cfg.version=maxi(7,cfg.version)
+		cfg.version=maxi(8,cfg.version)
 		save()
 
 func save():
 	for k in cfg:
 		save_data.set_value("local",k,cfg[k])
-	var ok = save_data.save(save_path)==OK
+	# Commit the inventory, reward receipt and progress in a single replacement.
+	var path=ProjectSettings.globalize_path(save_path)
+	var temp=path+".tmp"
+	var ok=save_data.save(temp)==OK and DirAccess.rename_absolute(temp,path)==OK
 	if not ok: push_error("Unable to save progress")
 	return ok
 
@@ -158,7 +169,24 @@ func complete(level):
 	cfg.unlocked=max(cfg.unlocked,min(level+1,Board.STAGES.size()))
 	var part=ceili(cfg.unlocked/float(PART_SIZE))
 	if part not in cfg.parts: cfg.parts.append(part)
-	grant(level)
+	if level==COLOR_STAGE: grant_color()
+	else: grant(level)
+
+func grant_color():
+	if cfg.reward45!="": return
+	var pool=[]
+	for id in skins:
+		if id not in cfg.balls: continue
+		for color in 6:
+			if not shop.available(cfg,id,color): pool.append(id+":"+str(color))
+	if pool.is_empty():
+		cfg.reward45="coin"
+		cfg.coin+=shop.COLOR_COST
+	else:
+		# Godot randomizes the global RNG on startup. Sample individual pairs.
+		cfg.reward45=pool.pick_random()
+		cfg.colors.append(cfg.reward45)
+	if COLOR_STAGE not in cfg.claimed: cfg.claimed.append(COLOR_STAGE)
 
 func grant(level):
 	if not (REWARDS.has(level) or BALL_REWARDS.has(level)): return
@@ -196,7 +224,7 @@ func fit_area(area):
 	height = round(area.size.y/factor)
 	var target = height-45
 	# Keep an active board fixed across orientation and browser toolbar changes.
-	if screen in ["game","pause"] or (screen=="settings" and settings_from=="pause"):
+	if screen in ["game","pause"] or (screen in ["settings","language"] and settings_from=="pause"):
 		target=bottom
 		height=bottom+45
 		factor = min(area.size.x/444.0,area.size.y/height)
@@ -207,8 +235,11 @@ func fit_area(area):
 	layout()
 	queue_redraw()
 
+func t(source):
+	return Local.text(cfg.language,source)
+
 func label(k):
-	return TEXT.get(k,k.to_upper())
+	return t(TEXT.get(k,k.to_upper()))
 
 func add(key,x,y,w,h,caption="",size=36,enabled=true):
 	var box = Rect2(round(x),round(y),w,h)
@@ -221,7 +252,7 @@ func row(key,y,caption="",size=36):
 func layout():
 	controls.clear()
 	var mid = round(height*0.5)
-	if screen in ["modes","skin","settings","character","ball"]:
+	if screen in ["modes","skin","settings","language","character","ball"]:
 		add("back",37,36,68,54)
 	match screen:
 		"shop","detail","color","skill": shop.layout(self)
@@ -238,7 +269,8 @@ func layout():
 			row("ball",mid+69,"",44)
 		"levels":
 			if world.phase=="choice":
-				add("equip",60,mid+98,324,66,"",26)
+				if world.cleared!=COLOR_STAGE or cfg.reward45!="coin":
+					add("equip",60,mid+98,324,66,"",26)
 				add("continue",60,mid+180,324,66,"",26)
 			elif world.phase=="":
 				add("back",24,28,52,42)
@@ -256,12 +288,18 @@ func layout():
 			add("back",24,35,48,38)
 			add("global",20,124,197,60,"",22)
 			add("friends",227,124,197,60,"",22)
+		"language":
+			add("en",106,mid-49,98,98,"EN",36)
+			add("tr",240,mid-49,98,98,"TR",36)
 		"settings":
+			add("language",363,42,42,42)
 			for i in 2:
 				var key = ["sfx","music"][i]
 				var y = mid-140+104*i
 				add(key+"-",31,y,64,72,"-",28)
-				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] or cfg[key]==0 else str(cfg[key]*10)+"%"),23)
+				var amount=str(cfg[key]*10)
+				var percent="%"+amount if cfg.language=="tr" else amount+"%"
+				add(key,105,y,234,72,label(key)+" "+(label("off") if cfg[key+"_off"] or cfg[key]==0 else percent),23)
 				add(key+"+",349,y,64,72,"+",28)
 			add("buzz",31,mid+68,382,72,label("buzz")+" "+label("on" if cfg.buzz else "off"),26)
 			if ranks.plugin:
@@ -302,7 +340,7 @@ func reset_input():
 func show_screen(page):
 	reset_input()
 	screen=page
-	if page!="settings": restore_after_login=false
+	if page not in ["settings","language"]: restore_after_login=false
 	hint_time=0
 	if page=="home" or page=="game": resize()
 	else: layout()
@@ -354,7 +392,11 @@ func activate(k):
 		return
 	match k:
 		"play": show_screen("modes")
-		"back": show_screen({"rankings":"result","levels":"modes","ball":"skin","character":"skin","settings":settings_from}.get(screen,"home"))
+		"language": show_screen("language")
+		"en","tr":
+			if screen!="language": return
+			cfg.language=k
+		"back": show_screen({"language":"settings","rankings":"result","levels":"modes","ball":"skin","character":"skin","settings":settings_from}.get(screen,"home"))
 		"gear","settings":
 			settings_from=screen
 			show_screen("settings")
@@ -365,7 +407,11 @@ func activate(k):
 		"equip","continue":
 			if world.phase!="choice": return
 			if k=="equip":
-				if BALL_REWARDS.has(world.cleared):
+				if world.cleared==COLOR_STAGE:
+					if cfg.reward45!="coin":
+						cfg.ball=cfg.reward45.get_slice(":",0)
+						cfg.ball_color=int(cfg.reward45.get_slice(":",1))
+				elif BALL_REWARDS.has(world.cleared):
 					cfg.ball=BALL_REWARDS[world.cleared]
 					cfg.ball_color=6
 				else: cfg.hero=REWARDS[world.cleared]
@@ -567,17 +613,31 @@ func sprite(key,box,col=WHITE):
 	draw_texture_rect(images[key],box,false,col)
 
 func letters(txt,center,h,maxw,col=WHITE):
+	var translated=t(txt)
+	if cfg.language=="tr" and translated!=txt:
+		h=minf(h,ceil(maxw*1.48/translated.length()))
+	pixel_letters(translated,center,h,maxw,col)
+
+func pixel_letters(txt,center,h,maxw,col=WHITE):
 	var advance = minf(h*0.95,maxw/(txt.length()-0.18))
 	var start = center.x-advance*(txt.length()-0.18)*0.5
 	for i in txt.length():
-		var idx = FONT.find(txt[i])
+		var idx = FONT.find(Local.BASE.get(txt[i],txt[i]))
+		if txt[i] in Local.BASE:
+			Local.mark(self,txt[i],round(start+i*advance),center.y,round(advance*0.82),h,col)
+		if txt[i]=="/":
+			var pos=Vector2(round(start+i*advance),round(center.y+h*0.4))
+			draw_line(pos,pos+Vector2(round(0.66*advance),-round(0.8*h)),col,maxf(1,round(h*0.11)))
 		if txt[i]=="Ó":
 			idx=FONT.find("O")
 			var accent=Vector2(round(start+(i+0.4)*advance),round(center.y-h*0.61))
 			draw_line(accent,accent+Vector2(round(advance*0.23),-ceil(h*0.14)),col,maxf(1,round(h*0.1)))
-		if txt[i]==".":
+		if txt[i] in [".",","]:
 			var side=ceil(h*0.18)
 			draw_rect(Rect2(round(start+(i+0.4)*advance-side*0.5),round(center.y+0.5*h-side),side,side),col)
+		if txt[i]==",":
+			var tail=ceil(h*0.11)
+			draw_rect(Rect2(round(start+(i+0.4)*advance-tail),round(center.y+0.5*h),tail,tail),col)
 		if txt[i]=="?":
 			for j in 7:
 				for u in 5:
@@ -630,11 +690,23 @@ func button_art(item,offset,col):
 			if item.key==str(speed)+"x": col=NEON
 			border(r,2,col)
 			multiplier(int(item.key.left(1)),c,16,col)
+		"language":
+			var grid=["00000111111100000","00011001010011000","00100010001000100","01000100000100010","01000100000100010","11111111111111111","10001000000010001","10001000000010001","11111111111111111"]
+			for y in 17:
+				var line=grid[mini(y,16-y)]
+				for x in 17:
+					if line[x]=="1": draw_rect(Rect2(c+Vector2(x*2-17,y*2-17),Vector2(2,2)),col)
+		"en","tr":
+			if item.key==cfg.language: col=Color(NEON,col.a)
+			elif col.a==1: col=WHITE
+			border(r,5,col)
+			letters(item.text,c,item.size,76,col)
 		"gear":sprite("gear",r,col)
 		"back","pause":sprite(item.key,r,col)
 		"play":
 			border(r,8,col)
-			sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)
+			if cfg.language=="en": sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)
+			else: letters("PLAY",c,80,295,col)
 		_:
 			if item.key.begins_with("skinball"):
 				var skin=skins[int(item.key.right(1))]
@@ -642,7 +714,7 @@ func button_art(item,offset,col):
 				var ink=NEON if skin==cfg.ball else (col if available else Color("484848"))
 				border(r,5,ink)
 				if available:
-					letters("LV "+str(Skills.level(cfg,skin)),Vector2(c.x,r.end.y-17),12,72,ink)
+					letters(t("LV")+" "+str(Skills.level(cfg,skin)),Vector2(c.x,r.end.y-17),12,72,ink)
 					c.y-=9
 				sprite("ball" if skin=="plain" else skin,Rect2(c-Vector2(21,21),Vector2(42,42)),shop.PALETTE[cfg.ball_color] if skin==cfg.ball else (col if available else ink))
 				if not available: sprite("lock",Rect2(r.end-Vector2(25,28),Vector2(18,21)))
@@ -677,7 +749,15 @@ func button_art(item,offset,col):
 					sprite("lock",Rect2(c-Vector2(15,17),Vector2(30,34)),WHITE)
 			else:
 				border(r,7 if r.size.x>300 or item.key in ["skin","shop"] else 5,col)
-				letters(item.text,c,item.size,r.size.x-42,col)
+				if cfg.language=="tr" and item.key=="revive" and not reviving:
+					letters("TO CONTINUE",c-Vector2(0,13),17,332,col)
+					letters("WATCH AD",c+Vector2(0,13),17,332,col)
+				else:
+					var size=item.size
+					if cfg.language=="tr":
+						size=minf(size,ceil((r.size.x-42)*1.42/maxi(1,item.text.length())))
+						if item.key in ["shop","skin"]: size=minf(size,32)
+					letters(item.text,c,size,r.size.x-42,col)
 
 func block_art(b,offset,col):
 	var center:Vector2 = b.pos+offset
@@ -781,6 +861,8 @@ func _draw():
 		var y=round(height*0.5)-299
 		sprite("logo",Rect2(41,y-58,362,116))
 	elif screen in ["shop","detail","color","skill"]: shop.paint(self)
+	elif screen=="language":
+		letters("LANGUAGE",Vector2(222,height*0.5-124),28,360)
 	elif screen=="settings" and commerce.restore_status!="":
 		letters(commerce.restore_status,Vector2(222,round(height*0.5)+340),15,380,NEON)
 	elif screen=="game": gameplay()

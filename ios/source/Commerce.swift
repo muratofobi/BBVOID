@@ -30,6 +30,14 @@ public func command(_ input: UnsafePointer<CChar>, _ reply: @escaping StoreReply
 @MainActor
 final class Commerce: NSObject, FullScreenContentDelegate {
     static let shared = Commerce()
+    #if DEBUG || targetEnvironment(simulator)
+    private static let interstitialID = "ca-app-pub-3940256099942544/4411468910"
+    private static let rewardedID = "ca-app-pub-3940256099942544/1712485313"
+    #else
+    private static let interstitialID = "ca-app-pub-3559284909002201/7512678292"
+    private static let rewardedID = "ca-app-pub-3559284909002201/9017331653"
+    #endif
+    private var loadRevision = 0
     var reply: StoreReply?
     private var ad: RewardedAd?
     private var interstitial: InterstitialAd?
@@ -87,9 +95,8 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         let revision = consentRevision
         Task {
             defer { loadingInterstitial = false }
-            // Google's iOS interstitial demo unit.
             guard let loaded = try? await InterstitialAd.load(
-                with: "ca-app-pub-3940256099942544/4411468910", request: Request()
+                with: Self.interstitialID, request: Request()
             ), revision == consentRevision, ConsentInformation.shared.canRequestAds else { return }
             interstitial = loaded
             loadedAt = Date()
@@ -113,28 +120,44 @@ final class Commerce: NSObject, FullScreenContentDelegate {
             return
         }
         loading = true
+        loadRevision += 1
+        let request = loadRevision
+        let consent = consentRevision
+        // Only expire the loading phase. A late completion cannot present an old ad.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.loading, self.loadRevision == request else { return }
+            self.loadRevision += 1
+            self.loading = false
+            self.emit("noAd")
+        }
         Task {
-            defer { loading = false }
+            defer { if loadRevision == request { loading = false } }
             do {
-                // Google's iOS rewarded demo unit. Never use live ads in this workflow.
-                let loaded = try await RewardedAd.load(with: "ca-app-pub-3940256099942544/1712485313", request: Request())
-                guard let vc = presenter, vc.presentedViewController == nil,
+                let loaded = try await RewardedAd.load(with: Self.rewardedID, request: Request())
+                guard loadRevision == request else { return }
+                guard let vc = presenter, vc.presentedViewController == nil, consent == consentRevision,
                       ConsentInformation.shared.canRequestAds else { emit("noAd"); return }
                 ad = loaded
                 earned = false
                 loaded.fullScreenContentDelegate = self
-                loaded.present(from: vc) { [weak self] in self?.earned = true }
-            } catch { emit("noAd") }
+                loaded.present(from: vc) { [weak self, weak loaded] in
+                    guard let self, let loaded, self.ad === loaded else { return }
+                    self.earned = true
+                }
+            } catch {
+                if loadRevision == request { emit("noAd") }
+            }
         }
     }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
-        if showingInterstitial != nil { showingInterstitial = nil; preloadInterstitial(); return }
-        guard self.ad != nil else { return }
+        if showingInterstitial === (ad as AnyObject) { showingInterstitial = nil; preloadInterstitial(); return }
+        guard self.ad === (ad as AnyObject) else { return }
         self.ad = nil
         emit(earned ? "reward" : "noAd")
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
-        if showingInterstitial != nil { showingInterstitial = nil; preloadInterstitial(); return }
+        if showingInterstitial === (ad as AnyObject) { showingInterstitial = nil; preloadInterstitial(); return }
+        guard self.ad === (ad as AnyObject) else { return }
         self.ad = nil
         emit("noAd")
     }

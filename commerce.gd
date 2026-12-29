@@ -26,6 +26,9 @@ func catalog():
 		native.store_command("catalog")
 
 func watch(success, failure):
+	if not native or on_reward.is_valid() or on_failure.is_valid():
+		failure.call()
+		return
 	on_reward = success
 	on_failure = failure
 	native.store_command("ad")
