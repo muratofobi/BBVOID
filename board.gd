@@ -81,6 +81,7 @@ var origin = 222.0
 var returned = -1.0
 var direction = Vector2.UP
 var firing = false
+var revive_used = false
 var result = ""
 var rng = RandomNumberGenerator.new()
 # Skill rolls must not advance the level generator.
@@ -91,6 +92,7 @@ var ball_speed = SPEED
 signal sound(kind)
 
 func start(level, bottom, story_balls=1, pattern="plain", skill_level=0):
+	revive_used=false
 	skill=Skills.effect(pattern,skill_level)
 	radius=R*(1.0+skill.growth/100.0)
 	ball_speed=SPEED*(1.0+skill.velocity/100.0)
@@ -186,9 +188,6 @@ func fire(d):
 	hundredths = 0
 	bonus = 0
 	pending = count
-	if skill.multi_chance and skill_rng.randi_range(0,9999)<skill.multi_chance:
-		# Only this volley receives extra launches. Permanent count stays intact.
-		pending += skill.extra
 	delay = 0.0
 	sound.emit("fire")
 
@@ -345,7 +344,9 @@ func step(dt, speed_scale=1.0):
 	if not firing: return
 	delay -= dt
 	if pending and delay<=0:
-		balls.append({pos=launch(),dir=direction})
+		var original={pos=launch(),dir=direction}
+		if skill.duplicate_chance>0: original.copy_timer=2.0
+		balls.append(original)
 		pending -= 1
 		delay += DELAY
 	var active = []
@@ -368,6 +369,13 @@ func step(dt, speed_scale=1.0):
 		else:
 			if ball.still>=STALL_TIME and ball.walls>=2 and abs(ball.dir.y)<=STALL_SLOPE:
 				ball.recall = 0.0
+			elif ball.has("copy_timer"):
+				ball.copy_timer-=dt
+				if ball.copy_timer<=0.000001:
+					ball.copy_timer+=2.0
+					if skill_rng.randi_range(0,9999)<skill.duplicate_chance:
+						# Copies have no timer and cannot duplicate.
+						active.append({pos=ball.pos,dir=Vector2.from_angle(skill_rng.randf_range(0.0,TAU))})
 			active.append(ball)
 	returned=landing
 	balls = active
@@ -395,7 +403,8 @@ func end_turn():
 	if not stage and result=="": endless_row(0)
 
 func revive():
-	if result!="loss": return
+	if result!="loss" or revive_used: return
+	revive_used=true
 	blocks=blocks.filter(func(b): return b.hp>0 and b.pos.y+HALF<baseline-0.001)
 	result=""
 	if not stage:

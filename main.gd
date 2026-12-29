@@ -274,7 +274,8 @@ func layout():
 			row("home",mid+135)
 		"result":
 			if board.result=="loss":
-				add("revive",31,mid-65,382,66,"LOADING" if reviving else "WATCH AD TO CONTINUE",19,not reviving)
+				if not board.revive_used:
+					add("revive",31,mid-65,382,66,"LOADING" if reviving else "WATCH AD TO CONTINUE",19,not reviving)
 				add("map" if board.stage else "leaderboard",31,mid+23,184,66,"MAP" if board.stage else "LEADERBOARD",14)
 				add("retry",229,mid+23,184,66,label("retry"),14)
 				add("home",31,mid+111,382,76,label("home"),27)
@@ -370,7 +371,7 @@ func activate(k):
 		"pause": show_screen("pause")
 		"resume": show_screen("game")
 		"revive":
-			if screen!="result" or board.result!="loss": return
+			if screen!="result" or board.result!="loss" or board.revive_used: return
 			reviving=true
 			ad_message=""
 			if commerce.native:
