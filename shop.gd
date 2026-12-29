@@ -34,7 +34,7 @@ const CHARACTERS = [
 	{title=TITLES[6],art="cat",hero=6,cost=2000,currency="coin"},
 	{title=TITLES[8],art="robot",hero=8,cost=2400,currency="coin"},
 	{title=TITLES[7],art="sylva",hero=7,cost=2800,currency="coin"},
-	{title=TITLES[10],art="knellkeeper",hero=10,cost=3000,remains_cost=30,currency="coin"}
+	{title=TITLES[10],art="knellkeeper",hero=10,cost=3000,currency="coin"}
 ]
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,’…"
 const PAGE_WIDTH = 400
@@ -209,7 +209,7 @@ func hero_offer(p,use_remains):
 	if not use_remains: return p
 	var offer=p.duplicate()
 	offer.currency="remains"
-	offer.cost=p.get("remains_cost",roundi(p.cost*0.1))
+	offer.cost=roundi(p.cost*0.01)
 	return offer
 
 func buy(g,confirmed=false,use_remains=false):
