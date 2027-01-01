@@ -69,7 +69,7 @@ custom_template/debug="$templates/ios.zip"
 custom_template/release="$templates/ios.zip"
 application/app_store_team_id="$team"
 application/bundle_identifier="com.mcosoft.bbvoid"
-application/short_version="1.1"
+application/short_version="1.2"
 application/version="$BUILD_NUMBER"
 application/export_project_only=true
 entitlements/game_center=true
@@ -101,7 +101,7 @@ fi
 ruby ios/source/commerce.rb "$work/ios"
 /usr/libexec/PlistBuddy -c "Add :GADApplicationIdentifier string ca-app-pub-3559284909002201~7419656446" "$work/ios/BBVOID/BBVOID-Info.plist"
 plist="$work/ios/BBVOID/BBVOID-Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.1" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.2" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
 mkdir -p "$CM_BUILD_DIR/build"
 mv "$work/ios" "$CM_BUILD_DIR/build/ios"
