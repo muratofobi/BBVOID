@@ -16,6 +16,23 @@ target.build_configurations.each do |config|
   config.build_settings['OTHER_LDFLAGS'] = flags.is_a?(Array) ? (flags | ['-ObjC']) : "#{flags} -ObjC"
 end
 objects = Xcodeproj::Project::Object
+strings = project.objects.grep(objects::PBXVariantGroup).find { |group| group.name == 'InfoPlist.strings' }
+unless strings
+  strings = project.new(objects::PBXVariantGroup)
+  strings.name = 'InfoPlist.strings'
+  project.main_group.children << strings
+  target.resources_build_phase.add_file_reference(strings)
+end
+project.root_object.known_regions |= %w[en tr]
+%w[en tr].each do |language|
+  next if strings.children.any? { |child| child.name == language }
+  ref = project.new(objects::PBXFileReference)
+  ref.name = language
+  ref.path = "BBVOID/#{language}.lproj/InfoPlist.strings"
+  ref.source_tree = 'SOURCE_ROOT'
+  ref.last_known_file_type = 'text.plist.strings'
+  strings.children << ref
+end
 {'google-mobile-ads' => ['GoogleMobileAds','12.14.0'],
  'google-user-messaging-platform' => ['GoogleUserMessagingPlatform','3.1.0']}.each do |repo, (name, version)|
   package = project.new(objects::XCRemoteSwiftPackageReference)

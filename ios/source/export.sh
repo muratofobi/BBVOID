@@ -98,7 +98,6 @@ cp ios/source/Commerce.swift "$work/ios/Commerce.swift"
 if ! ruby -rxcodeproj -e 'exit 0' 2>/dev/null; then
     gem install --user-install xcodeproj -v 1.27.0 --no-document
 fi
-ruby ios/source/commerce.rb "$work/ios"
 plist="$work/ios/BBVOID/BBVOID-Info.plist"
 # Merge Google's iOS quick-start identifiers without removing other networks.
 python3 - "$plist" <<'PY'
@@ -107,6 +106,17 @@ from pathlib import Path
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info["GADApplicationIdentifier"] = "ca-app-pub-3559284909002201~7419656446"
+permission = "NSUserTrackingUsageDescription"
+messages = {
+    "en": "BBVOID uses your device’s advertising identifier to personalize ads and measure their performance across other companies’ apps and websites.",
+    "tr": "BBVOID, reklamları kişiselleştirmek ve diğer şirketlerin uygulama ve web sitelerindeki reklam performansını ölçmek için cihazınızın reklam kimliğini kullanır.",
+}
+info[permission] = messages["en"]
+for language, message in messages.items():
+    strings = path.parent / (language + ".lproj") / "InfoPlist.strings"
+    strings.parent.mkdir(exist_ok=True)
+    with strings.open("a", encoding="utf-8") as output:
+        output.write(f'\n"{permission}" = "{message}";\n')
 networks = info.setdefault("SKAdNetworkItems", [])
 existing = {entry.get("SKAdNetworkIdentifier") for entry in networks}
 for identifier in """
@@ -165,6 +175,8 @@ e5fvkxwrpn.skadnetwork
         networks.append({"SKAdNetworkIdentifier": identifier})
 path.write_bytes(plistlib.dumps(info, sort_keys=False))
 PY
+ruby ios/source/commerce.rb "$work/ios"
+plutil -lint "$work/ios/BBVOID/"{en,tr}.lproj/InfoPlist.strings
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.2" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
 mkdir -p "$CM_BUILD_DIR/build"

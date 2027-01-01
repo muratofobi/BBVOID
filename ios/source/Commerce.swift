@@ -1,4 +1,5 @@
 import UIKit
+import AppTrackingTransparency
 import StoreKit
 import GoogleMobileAds
 import UserMessagingPlatform
@@ -49,6 +50,33 @@ final class Commerce: NSObject, FullScreenContentDelegate {
     private var earned = false
     private var loading = false
     private var started = false
+    private var trackingAllowed = false
+    private var hasTrackingPermission: Bool {
+        if #available(iOS 14, *) { return ATTrackingManager.trackingAuthorizationStatus == .authorized }
+        return false
+    }
+    private var canLoadAds: Bool {
+        started && !requestingConsent && ConsentInformation.shared.canRequestAds &&
+            trackingAllowed == hasTrackingPermission
+    }
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(checkTrackingChange),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+    @objc private func checkTrackingChange() {
+        guard started, !requestingConsent, trackingAllowed != hasTrackingPermission else { return }
+        configure()
+    }
+    private func adRequest() -> Request {
+        let request = Request()
+        if !hasTrackingPermission {
+            let extras = Extras()
+            extras.additionalParameters = ["npa": "1"]
+            request.register(extras)
+        }
+        return request
+    }
     private var presenter: UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.first { $0.activationState == .foregroundActive }?.windows.first { $0.isKeyWindow }?.rootViewController
@@ -69,26 +97,43 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         requestingConsent = true
         ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { error in
             Task { @MainActor in
-                defer { self.requestingConsent = false }
                 if let error {
                     self.logFailure("consent update", error)
                 } else {
                     do { try await ConsentForm.loadAndPresentIfRequired(from: self.presenter) }
                     catch { self.logFailure("consent form", error) }
                 }
-                self.configure()
+                await self.finishConsent()
             }
         }
     }
     func privacy() async {
-        guard ad == nil else { return }
+        guard !requestingConsent, ad == nil, showingInterstitial == nil else { return }
+        requestingConsent = true
         do { try await ConsentForm.presentPrivacyOptionsForm(from: presenter) }
         catch { emit("privacyFailed") }
-        consentRevision += 1
-        interstitial = nil
+        await finishConsent()
+    }
+    private func finishConsent() async {
+        // UMP may already have presented ATT. Avoid competing with Game Center at launch.
+        if #available(iOS 14, *), ConsentInformation.shared.canRequestAds {
+            for _ in 0..<60 {
+                guard ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard UIApplication.shared.applicationState == .active,
+                      let vc = presenter, vc.presentedViewController == nil,
+                      ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { continue }
+                _ = await ATTrackingManager.requestTrackingAuthorization()
+                break
+            }
+        }
+        requestingConsent = false
         configure()
     }
     private func configure() {
+        trackingAllowed = hasTrackingPermission
+        consentRevision += 1
+        interstitial = nil
         emit("privacy", ["required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required ? "1" : "0"])
         guard ConsentInformation.shared.canRequestAds else { return }
         if !started {
@@ -98,17 +143,21 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         preloadInterstitial()
     }
     func preloadInterstitial() {
-        guard started, ConsentInformation.shared.canRequestAds,
+        guard canLoadAds,
               !loadingInterstitial, showingInterstitial == nil else { return }
         if interstitial != nil && Date().timeIntervalSince(loadedAt) < 3600 { return }
         interstitial = nil
         loadingInterstitial = true
         let revision = consentRevision
         Task {
-            defer { loadingInterstitial = false }
+            defer {
+                loadingInterstitial = false
+                if revision != consentRevision { preloadInterstitial() }
+            }
             do {
-                let loaded = try await InterstitialAd.load(with: Self.interstitialID, request: Request())
-                guard revision == consentRevision, ConsentInformation.shared.canRequestAds else { return }
+                guard revision == consentRevision, canLoadAds else { return }
+                let loaded = try await InterstitialAd.load(with: Self.interstitialID, request: adRequest())
+                guard revision == consentRevision, canLoadAds else { return }
                 interstitial = loaded
                 loadedAt = Date()
             } catch {
@@ -119,7 +168,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
     func showInterstitial() {
         // Never wait for an ad or present it later during gameplay.
         guard let loaded = interstitial, Date().timeIntervalSince(loadedAt) < 3600,
-              !loading, ad == nil, showingInterstitial == nil, ConsentInformation.shared.canRequestAds,
+              !loading, ad == nil, showingInterstitial == nil, canLoadAds,
               let vc = presenter, vc.presentedViewController == nil else { return }
         interstitial = nil
         showingInterstitial = loaded
@@ -128,7 +177,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
     }
     func showAd() {
         guard !loading, ad == nil, showingInterstitial == nil else { emit("noAd"); return }
-        guard started, ConsentInformation.shared.canRequestAds else {
+        guard canLoadAds else {
             emit("noAd")
             consent()
             return
@@ -147,10 +196,11 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         Task {
             defer { if loadRevision == request { loading = false } }
             do {
-                let loaded = try await RewardedAd.load(with: Self.rewardedID, request: Request())
+                guard consent == consentRevision, canLoadAds else { emit("noAd"); return }
+                let loaded = try await RewardedAd.load(with: Self.rewardedID, request: adRequest())
                 guard loadRevision == request else { return }
                 guard let vc = presenter, vc.presentedViewController == nil, consent == consentRevision,
-                      ConsentInformation.shared.canRequestAds else { emit("noAd"); return }
+                      canLoadAds else { emit("noAd"); return }
                 ad = loaded
                 earned = false
                 loaded.fullScreenContentDelegate = self
