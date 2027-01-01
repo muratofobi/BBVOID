@@ -38,7 +38,7 @@ protected:
         ClassDB::bind_method(D_METHOD("authenticate"), &BBVoidGameKit::authenticate);
         ClassDB::bind_method(D_METHOD("player_id"), &BBVoidGameKit::player_id);
         ClassDB::bind_method(D_METHOD("poll"), &BBVoidGameKit::poll);
-        ClassDB::bind_method(D_METHOD("submit","board","owner","score"), &BBVoidGameKit::submit);
+        ClassDB::bind_method(D_METHOD("submit","board","owner","score","earned_at"), &BBVoidGameKit::submit);
         ClassDB::bind_method(D_METHOD("fetch","board","owner","friends","request"), &BBVoidGameKit::fetch);
     }
 public:
@@ -80,15 +80,39 @@ public:
             };
         });
     }
-    void submit(String board, String owner, int64_t score) {
+    void submit(String board, String owner, int64_t score, int64_t earned_at) {
         NSString *key=native_text(board), *uid=native_text(owner);
         dispatch_async(dispatch_get_main_queue(), ^{
             GKLocalPlayer *player=GKLocalPlayer.localPlayer;
-            if (!uid.length || !player.isAuthenticated || ![player.gamePlayerID isEqualToString:uid]) return;
-            [GKLeaderboard submitScore:(NSInteger)score context:0 player:player leaderboardIDs:@[key]
-                completionHandler:^(NSError *err) {
-                    enqueue(@{@"owner":uid, @"score":@(score), @"ok":@(err==nil)});
-                }];
+            if (!uid.length || ![current_player() isEqualToString:uid]) return;
+            void (^finish)(BOOL, BOOL) = ^(BOOL ok, BOOL expired) {
+                enqueue(@{@"owner":uid, @"board":key, @"score":@(score), @"at":@(earned_at),
+                          @"ok":@(ok), @"expired":@(expired)});
+            };
+            void (^done)(NSError *) = ^(NSError *err) { finish(err==nil, NO); };
+            if (earned_at==0) {
+                [GKLeaderboard submitScore:(NSInteger)score context:0 player:player leaderboardIDs:@[key]
+                    completionHandler:done];
+                return;
+            }
+            // Bind a retry to the occurrence the run actually finished in.
+            [GKLeaderboard loadLeaderboardsWithIDs:@[key] completionHandler:^(NSArray<GKLeaderboard *> *boards, NSError *err) {
+                GKLeaderboard *active=boards.firstObject;
+                if (err || !active.startDate || ![current_player() isEqualToString:uid]) {
+                    finish(NO, NO);
+                    return;
+                }
+                NSTimeInterval start=active.startDate.timeIntervalSince1970;
+                if (earned_at<start) {
+                    finish(NO, YES);
+                    return;
+                }
+                if (earned_at>=start+active.duration || NSDate.date.timeIntervalSince1970>=start+active.duration) {
+                    finish(NO, NO);
+                    return;
+                }
+                [active submitScore:(NSInteger)score context:0 player:player completionHandler:done];
+            }];
         });
     }
     void fetch(String board, String owner, bool friends, int64_t request) {

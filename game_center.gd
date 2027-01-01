@@ -1,10 +1,15 @@
 extends RefCounted
 
-const BOARD = "bbvoid.endless.alltime"
+const BOARDS = {
+	"alltime":"bbvoid.endless.alltime",
+	"monthly":"bbvoid.endless.monthly",
+	"weekly":"bbvoid.endless.weekly"
+}
 const INTERVAL = 60.0
 const INK = Color("a5a6ba")
 const MEDALS = [Color("ffe327"),Color("c5d5e8"),Color("f19246")]
-const LIST_TOP = 196
+const LIST_TOP = 222
+const LIST_SHIFT = LIST_TOP-196
 const ROW_HEIGHT = 55
 var offset = 0.0
 var start_offset = 0.0
@@ -12,6 +17,7 @@ var waiting = false
 
 var plugin
 var scope = "global"
+var period = "alltime"
 var status = "GAME CENTER UNAVAILABLE"
 var rows = []
 var mine = {}
@@ -20,8 +26,8 @@ var run_owner = ""
 var request = 0
 var age = 0.0
 var poll_in = 0.0
-var retry_in = 0.0
-var sending = 0
+var retry_in = {}
+var sending = {}
 
 func start(g):
 	if OS.get_name()!="iOS" or not Engine.has_singleton("BBVoidGameKit"): return
@@ -35,17 +41,58 @@ func start_run():
 
 func record(g,score):
 	if not plugin or run_owner=="" or score<=0: return
+	# Legacy pending scores belong exclusively to the classic board.
 	var pending=g.cfg.pending_scores
 	pending[run_owner]=maxi(score,pending.get(run_owner,0))
+	var earned_at=int(Time.get_unix_time_from_system())
+	var periods=g.cfg.pending_periods.get(run_owner,{})
+	for key in ["weekly","monthly"]:
+		var queue=periods.get(key,[])
+		# A newer, higher score supersedes a lower one even across a reset.
+		while not queue.is_empty() and queue.back().score<=score:
+			queue.pop_back()
+		queue.append({score=score,at=earned_at})
+		periods[key]=queue
+	g.cfg.pending_periods[run_owner]=periods
 	g.save()
 	send_pending(g)
 
 func send_pending(g):
-	if not plugin or player=="" or player!=plugin.player_id() or sending: return
-	sending=g.cfg.pending_scores.get(player,0)
-	if sending:
-		retry_in=INTERVAL
-		plugin.submit(BOARD,player,sending)
+	if not plugin or player=="" or player!=plugin.player_id(): return
+	var periods=g.cfg.pending_periods.get(player,{})
+	for key in BOARDS:
+		if sending.has(key) or retry_in.get(key,0)>0: continue
+		var item
+		if key=="alltime":
+			item={score=g.cfg.pending_scores.get(player,0),at=0}
+			if not item.score: continue
+		else:
+			if not periods.has(key): continue
+			item=periods[key].front()
+		sending[key]=item
+		retry_in[key]=INTERVAL
+		plugin.submit(BOARDS[key],player,item.score,item.at)
+
+func submitted(g,event):
+	var key=BOARDS.find_key(event.get("board",""))
+	if key==null or not sending.has(key): return
+	var item=sending[key]
+	if event.score!=item.score or event.get("at",-1)!=item.at: return
+	sending.erase(key)
+	if not event.ok and not event.get("expired",false): return
+	retry_in.erase(key)
+	if key=="alltime":
+		if g.cfg.pending_scores.get(player,0)<=item.score:
+			g.cfg.pending_scores.erase(player)
+	else:
+		var periods=g.cfg.pending_periods[player]
+		var queue=periods[key]
+		if queue.front()==item: queue.pop_front()
+		if queue.is_empty(): periods.erase(key)
+		if periods.is_empty(): g.cfg.pending_periods.erase(player)
+	g.save()
+	send_pending(g)
+	if event.ok and g.screen=="rankings" and period==key: refresh(scope,true)
 
 func refresh(tab,keep=false):
 	request+=1
@@ -61,7 +108,7 @@ func refresh(tab,keep=false):
 	elif player=="": status="SIGN IN TO GAME CENTER"
 	else:
 		waiting=true
-		plugin.fetch(BOARD,player,scope=="friends",request)
+		plugin.fetch(BOARDS[period],player,scope=="friends",request)
 
 func failure(reason):
 	waiting=false
@@ -93,31 +140,28 @@ func receive(g,event):
 func tick(g,dt):
 	if not plugin: return
 	age+=dt
-	retry_in-=dt
+	for key in retry_in.keys():
+		retry_in[key]-=dt
+		if retry_in[key]<=0:
+			retry_in.erase(key)
+			sending.erase(key)
 	poll_in-=dt
 	if poll_in>0: return
 	poll_in=0.25
 	var account=plugin.player_id()
 	if account!=player:
-		sending=0
+		sending.clear()
+		retry_in.clear()
 		player=account
 		refresh(scope)
+	if player!="" and (g.cfg.pending_scores.has(player) or g.cfg.pending_periods.has(player)):
 		send_pending(g)
-	if sending and retry_in<=0: sending=0
-	if retry_in<=0 and g.cfg.pending_scores.has(player): send_pending(g)
 	for i in 12:
 		var raw=plugin.poll()
 		if raw=="": break
 		var event=JSON.parse_string(raw)
 		if not event is Dictionary or player=="" or event.get("owner","")!=player: continue
-		if event.has("score"):
-			if event.ok and g.cfg.pending_scores.get(player,0)<=event.score:
-				g.cfg.pending_scores.erase(player)
-				g.save()
-			if event.score==sending: sending=0
-			if event.ok:
-				send_pending(g)
-				if g.screen=="rankings": refresh(scope,true)
+		if event.has("score"): submitted(g,event)
 		else: receive(g,event)
 	if g.screen=="rankings":
 		if waiting and age>12: failure("CONNECTION ERROR")
@@ -129,7 +173,7 @@ func footer(g):
 
 func limit(g):
 	if rows.size()<=3: return 0.0
-	return maxf(0,502+(rows.size()-3)*ROW_HEIGHT-footer(g)+14)
+	return maxf(0,LIST_SHIFT+502+(rows.size()-3)*ROW_HEIGHT-footer(g)+14)
 
 func in_list(g,y):
 	return y>=LIST_TOP and y<footer(g)
@@ -185,7 +229,7 @@ func podium(g,i,dy):
 
 func paint(g):
 	offset=minf(offset,limit(g))
-	var dy=-round(offset)
+	var dy=LIST_SHIFT-round(offset)
 	var end=footer(g)
 	if status!="":
 		g.letters(status,Vector2(222,round((end+LIST_TOP)/2)),20,392)

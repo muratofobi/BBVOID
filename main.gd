@@ -23,7 +23,6 @@ var shop = preload("res://shop.gd").new()
 var settled = true
 var earned = 0
 var pending_clear = 0
-var previous_best = 0
 const REWARDS = {10:1,20:2,30:3,40:4,50:9}
 var reviving=false
 var credited=0
@@ -37,7 +36,7 @@ const TEXT = {
 }
 var restore_after_login = false
 var cfg = {opening_seen=false,ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=8,language="en",reward45="",skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
-	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
+	story_balls=1,ball="plain",balls=["plain"],pending_scores={},pending_periods={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
 var world = Map.new()
@@ -303,8 +302,11 @@ func layout():
 				add(("hero" if hero_page else "skinball")+str(ids[i]),x,y,w,h)
 		"rankings":
 			add("back",24,35,48,38)
-			add("global",20,124,197,60,"",22)
-			add("friends",227,124,197,60,"",22)
+			add("global",20,104,197,50,"",20)
+			add("friends",227,104,197,50,"",20)
+			add("alltime",20,162,144,48,"ALL TIME",16)
+			add("monthly",172,162,122,48,"",16)
+			add("weekly",302,162,122,48,"",16)
 		"language":
 			add("en",106,mid-49,98,98,"EN",36)
 			add("tr",240,mid-49,98,98,"TR",36)
@@ -394,7 +396,6 @@ func open_map(cleared=0):
 func begin(level):
 	if level<0 or level>cfg.unlocked or level>Board.STAGES.size(): return
 	if level==0:
-		previous_best=cfg.best_v2
 		ranks.start_run()
 	if commerce.native: commerce.native.store_command("preloadInterstitial")
 	credited=0
@@ -475,11 +476,16 @@ func activate(k):
 		"leaderboard":
 			if board.stage!=0: return
 			show_screen("rankings")
+			ranks.period="alltime"
 			ranks.refresh("global")
 		"global","friends":
 			if board.stage!=0: return
 			show_screen("rankings")
 			ranks.refresh(k)
+		"alltime","monthly","weekly":
+			if screen!="rankings" or board.stage!=0: return
+			ranks.period=k
+			ranks.refresh(ranks.scope)
 		"gamecenter":
 			restore_after_login=true
 			ranks.plugin.authenticate()
@@ -518,7 +524,7 @@ func finish():
 		complete(board.stage)
 	if not board.stage:
 		cfg.best_v2=max(cfg.best_v2,board.score)
-		if board.score>previous_best: ranks.record(self,board.score)
+		ranks.record(self,board.score)
 	save()
 	sound(board.result)
 	pending_clear=board.stage if first_clear else 0
@@ -778,7 +784,7 @@ func button_art(item,offset,col):
 				if not available: sprite("lock",Rect2(r.end-Vector2(25,28),Vector2(18,21)))
 				return
 			if screen=="rankings":
-				if item.key==ranks.scope: col=NEON
+				if item.key==ranks.scope or item.key==ranks.period: col=NEON
 				shop.frame(self,r,col,3,false)
 				letters(item.text,c,item.size,r.size.x-28,col)
 				return
