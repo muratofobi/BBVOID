@@ -36,7 +36,7 @@ const TEXT = {
 	"sfx":"SOUND","buzz":"VIBRATION","gear":"SETTINGS"
 }
 var restore_after_login = false
-var cfg = {ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=8,language="en",reward45="",skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
+var cfg = {opening_seen=false,ad_day="",ads_watched=0,games_since_ad=0,paid=[],version=8,language="en",reward45="",skill_levels={},coin=0,remains=0,daily="",colors=[],ball_color=6,
 	story_balls=1,ball="plain",balls=["plain"],pending_scores={},unlocked=1,completed=[],parts=[1],claimed=[],heroes=[0],
 	hero=0,best_v2=0,sfx=6,music=4,buzz=true,sfx_off=false,music_off=false}
 var save_data = ConfigFile.new()
@@ -64,6 +64,7 @@ var height = 888.0
 var bottom = 840.0
 var accumulator = 0.0
 var started_audio = false
+var opening = null
 
 func _ready():
 	read_save()
@@ -361,6 +362,25 @@ func show_screen(page):
 	else: layout()
 	queue_redraw()
 
+func enter_story():
+	if cfg.opening_seen:
+		open_map()
+		return
+	reset_input()
+	music.stream_paused=true
+	opening=preload("res://cinematics/opening/opening.gd").new()
+	add_child(opening)
+	opening.closed.connect(_opening_closed)
+	opening.start(cfg.language, -80.0 if cfg.sfx_off or cfg.sfx==0 else linear_to_db(cfg.sfx / 10.0))
+
+func _opening_closed(watched):
+	opening=null
+	if watched:
+		cfg.opening_seen=true
+		save()
+	open_map()
+	music.stream_paused=false
+
 func open_map(cleared=0):
 	world.enter(self,cleared)
 	show_screen("levels")
@@ -415,7 +435,7 @@ func activate(k):
 		"gear","settings":
 			settings_from=screen
 			show_screen("settings")
-		"levels": open_map()
+		"levels": enter_story()
 		"map":
 			open_map(pending_clear)
 			pending_clear=0
@@ -504,12 +524,18 @@ func _notification(what):
 		else: reset_input()
 		world.drag_id=-1
 		music.stream_paused=true
+		if opening: opening.player.paused=true
 		save()
 		queue_redraw()
 	elif what in [NOTIFICATION_APPLICATION_RESUMED,NOTIFICATION_APPLICATION_FOCUS_IN,NOTIFICATION_WM_WINDOW_FOCUS_IN]:
-		music.stream_paused=false
+		if opening: opening.player.paused=false
+		else: music.stream_paused=false
 
 func _input(e):
+	if opening:
+		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
+			opening.finish()
+		return
 	if reviving: return
 	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 		if screen=="levels" and world.phase!="":

@@ -47,6 +47,9 @@ python3 -m venv "$work/venv"
 export PATH="$work/venv/bin:$PATH"
 git archive HEAD | tar -x -C "$work/game"
 cd "$work/game"
+opening=cinematics/opening
+cat "$opening/source/opening.part00" "$opening/source/opening.part01" > "$opening/opening.ogv"
+echo "d3b38bed9999b65bc40bd20e42bfe71990af07f4510bfbbdfdfbcb12fd8bdb5e  $opening/opening.ogv" | shasum -a 256 -c -
 GODOT_SRC="$work/engine" bash ios/source/build.sh
 # Enable mobile texture import only in the disposable iOS checkout.
 printf '\n[rendering]\ntextures/vram_compression/import_etc2_astc=true\n' >> project.godot
@@ -58,7 +61,7 @@ name="iOS"
 platform="iOS"
 runnable=true
 export_filter="all_resources"
-include_filter=""
+include_filter="cinematics/opening/fonts/*-OFL.txt,cinematics/opening/subtitles/*.json"
 exclude_filter=""
 export_path="../ios/BBVOID.ipa"
 [preset.1.options]
