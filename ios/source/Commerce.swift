@@ -44,6 +44,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
     private var loadedAt = Date.distantPast
     private var loadingInterstitial = false
     private var showingInterstitial: InterstitialAd?
+    private var requestingConsent = false
     private var consentRevision = 0
     private var earned = false
     private var loading = false
@@ -59,11 +60,21 @@ final class Commerce: NSObject, FullScreenContentDelegate {
               let json = String(data: bytes, encoding: .utf8), let callback = reply else { return }
         json.withCString { callback($0) }
     }
+    private func logFailure(_ operation: String, _ error: Error) {
+        let failure = error as NSError
+        NSLog("BBVOID AdMob %@: %@ (%ld)", operation, failure.domain, failure.code)
+    }
     func consent() {
+        guard !requestingConsent else { return }
+        requestingConsent = true
         ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { error in
             Task { @MainActor in
-                if error == nil {
-                    try? await ConsentForm.loadAndPresentIfRequired(from: self.presenter)
+                defer { self.requestingConsent = false }
+                if let error {
+                    self.logFailure("consent update", error)
+                } else {
+                    do { try await ConsentForm.loadAndPresentIfRequired(from: self.presenter) }
+                    catch { self.logFailure("consent form", error) }
                 }
                 self.configure()
             }
@@ -95,11 +106,14 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         let revision = consentRevision
         Task {
             defer { loadingInterstitial = false }
-            guard let loaded = try? await InterstitialAd.load(
-                with: Self.interstitialID, request: Request()
-            ), revision == consentRevision, ConsentInformation.shared.canRequestAds else { return }
-            interstitial = loaded
-            loadedAt = Date()
+            do {
+                let loaded = try await InterstitialAd.load(with: Self.interstitialID, request: Request())
+                guard revision == consentRevision, ConsentInformation.shared.canRequestAds else { return }
+                interstitial = loaded
+                loadedAt = Date()
+            } catch {
+                logFailure("interstitial load", error)
+            }
         }
     }
     func showInterstitial() {
@@ -116,7 +130,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         guard !loading, ad == nil, showingInterstitial == nil else { emit("noAd"); return }
         guard started, ConsentInformation.shared.canRequestAds else {
             emit("noAd")
-            if !started { consent() }
+            consent()
             return
         }
         loading = true
@@ -145,6 +159,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
                     self.earned = true
                 }
             } catch {
+                logFailure("rewarded load", error)
                 if loadRevision == request { emit("noAd") }
             }
         }
@@ -156,6 +171,7 @@ final class Commerce: NSObject, FullScreenContentDelegate {
         emit(earned ? "reward" : "noAd")
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        logFailure("present", error)
         if showingInterstitial === (ad as AnyObject) { showingInterstitial = nil; preloadInterstitial(); return }
         guard self.ad === (ad as AnyObject) else { return }
         self.ad = nil

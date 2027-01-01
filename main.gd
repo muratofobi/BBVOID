@@ -289,6 +289,7 @@ func layout():
 				add("continue",60,mid+180,324,66,"",26)
 			elif world.phase=="":
 				add("back",24,28,52,42)
+				add("replay_intro",368,28,52,42)
 		"character","ball":
 			var hero_page=screen=="character"
 			var w=137 if hero_page else 96
@@ -366,6 +367,10 @@ func enter_story():
 	if cfg.opening_seen:
 		open_map()
 		return
+	play_opening()
+
+func play_opening():
+	if opening: return
 	reset_input()
 	music.stream_paused=true
 	opening=preload("res://cinematics/opening/opening.gd").new()
@@ -375,10 +380,11 @@ func enter_story():
 
 func _opening_closed(watched):
 	opening=null
-	if watched:
+	if watched and not cfg.opening_seen:
 		cfg.opening_seen=true
 		save()
-	open_map()
+	# A replay leaves the player's map scroll position intact.
+	if screen!="levels": open_map()
 	music.stream_paused=false
 
 func open_map(cleared=0):
@@ -436,6 +442,8 @@ func activate(k):
 			settings_from=screen
 			show_screen("settings")
 		"levels": enter_story()
+		"replay_intro":
+			if screen=="levels" and world.phase=="": play_opening()
 		"map":
 			open_map(pending_clear)
 			pending_clear=0
@@ -744,6 +752,15 @@ func button_art(item,offset,col):
 			letters(item.text,c,item.size,76,col)
 		"gear":sprite("gear",r,col)
 		"back","pause":sprite(item.key,r,col)
+		"replay_intro":
+			# Filmstrip with a pixel play icon inside the larger touch target.
+			border(Rect2(c-Vector2(21,16),Vector2(42,32)),3,col)
+			for side in [-1,1]:
+				draw_rect(Rect2(c+Vector2(side*12-1,-13),Vector2(2,26)),col)
+				for y in [-8,0,8]:
+					draw_rect(Rect2(c+Vector2(side*15-3,y-1),Vector2(6,2)),col)
+			for i in 7:
+				draw_rect(Rect2(c+Vector2(i*2-6,i-7),Vector2(2,14-2*i)),col)
 		"play":
 			border(r,8,col)
 			if cfg.language=="en": sprite("play",Rect2(c-Vector2(143,40),Vector2(295,80)),col)

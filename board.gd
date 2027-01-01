@@ -70,6 +70,7 @@ const STALL_TIME = 3.0
 const STALL_DY = 1.5
 const STALL_SLOPE = 0.001
 const RECALL_TIME = 0.4
+const CLEAR_RECALL_TIME = 0.28
 const CIRCLE_FROM = 12
 const CIRCLE_CHANCE = 0.024
 const INF_DIST = 1e8
@@ -350,8 +351,15 @@ func move_ball(ball, distance):
 		distance -= 0.002
 	return false
 
+func has_targets():
+	return blocks.any(func(b): return b.hp>0 and b.kind!="plus_one")
+
 func step(dt, speed_scale=1.0):
 	if not firing: return
+	var clearing = not has_targets()
+	if clearing:
+		# Never launch the remaining volley or collect pickups while recalling.
+		pending = 0
 	delay -= dt
 	if pending and delay<=0:
 		var original={pos=launch(),dir=direction}
@@ -363,10 +371,12 @@ func step(dt, speed_scale=1.0):
 	var first = -1.0
 	var landing = returned
 	for ball in balls:
+		if clearing and not ball.has("recall"):
+			ball.recall = 0.0
 		if ball.has("recall"):
 			# Interpolate the remaining distance so a late natural landing can retarget smoothly.
 			var elapsed = ball.recall
-			ball.recall = minf(1.0,elapsed+dt/(RECALL_TIME*speed_scale))
+			ball.recall = minf(1.0,elapsed+dt/((CLEAR_RECALL_TIME if clearing else RECALL_TIME)*speed_scale))
 			var target = Vector2(returned if returned>=0 else origin,baseline-radius)
 			var a = smoothstep(0.0,1.0,elapsed)
 			var b = smoothstep(0.0,1.0,ball.recall)

@@ -310,8 +310,12 @@ func paint(g):
 		var b=route(cleared,1)+Vector2(0,-10)
 		feet=feet.bezier_interpolate(a+Vector2(0,-92),b+Vector2(0,-80),goal,t)
 	character(g,g.cfg.hero,feet,72,phase=="travel")
-	g.draw_rect(Rect2(0,0,444,HEADER),Color.BLACK)
-	g.letters("STORY MODE",Vector2(229,49),31,272)
+	# Paint behind the safe area too. Only the controls stay inset.
+	var viewport: Rect2 = g.get_viewport_rect()
+	var top_left: Vector2 = g.to_local(viewport.position).floor()
+	var right: float = ceilf(g.to_local(viewport.end).x)
+	g.draw_rect(Rect2(top_left,Vector2(right,HEADER)-top_left),Color.BLACK)
+	g.letters("STORY MODE",Vector2(222,49),31,272)
 	g.draw_rect(Rect2(16,HEADER-4,412,3),Color.WHITE)
 	if phase=="choice":
 		var mid=round(g.height*0.5)
